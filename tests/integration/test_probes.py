@@ -1,7 +1,5 @@
 """Probes against real Postgres and Redis containers (needs Docker): `make test-integration`."""
 
-from collections.abc import Iterator
-
 import pytest
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.redis import RedisContainer
@@ -9,23 +7,6 @@ from testcontainers.community.redis import RedisContainer
 from agent_doorway.health import PostgresProbe, RedisProbe, run_probes
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
-
-
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.fixture(scope="module")
-def postgres() -> Iterator[PostgresContainer]:
-    with PostgresContainer("postgres:16", driver="asyncpg") as container:
-        yield container
-
-
-@pytest.fixture(scope="module")
-def redis() -> Iterator[RedisContainer]:
-    with RedisContainer("redis:7") as container:
-        yield container
 
 
 def redis_url(container: RedisContainer) -> str:
