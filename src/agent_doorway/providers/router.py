@@ -1,9 +1,12 @@
-"""Pick the provider for a model name, and build the set of providers from the settings.
+"""Turn a model name into an ordered list of (provider, model) targets, and build the providers.
 
-Phase 2 routes by prefix. Phase 3 replaces this with model aliases and fallback chains.
+A plain model name is routed by prefix to one provider. An **alias** (e.g. ``smart``) expands to
+its fallback chain from the settings, e.g. ``["claude-sonnet-5-5", "gpt-5", "mock"]``: the
+dispatcher tries them in order.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 import httpx2
 
@@ -20,21 +23,39 @@ class UnknownModel(Exception):
         self.model = model
 
 
-class ProviderRouter:
-    def __init__(self, providers: Mapping[str, Provider]) -> None:
-        self._providers = dict(providers)
+@dataclass(frozen=True)
+class Target:
+    provider: Provider
+    model: str  # the upstream model name to send, e.g. "claude-sonnet-5-5"
 
-    def resolve(self, model: str) -> Provider:
+
+class ProviderRouter:
+    def __init__(
+        self, providers: Mapping[str, Provider], routes: Mapping[str, Sequence[str]] | None = None
+    ) -> None:
+        self._providers = dict(providers)
+        self._routes = {alias: list(chain) for alias, chain in (routes or {}).items()}
+
+    def _provider_for(self, model: str) -> Provider | None:
         if model == "mock" or model.startswith("mock-"):
             name = "mock"
         elif model.startswith("claude-"):
             name = "anthropic"
         else:
             name = "openai"  # any OpenAI-compatible server: OpenAI itself, vLLM, Ollama, ...
-        provider = self._providers.get(name)
-        if provider is None:
+        return self._providers.get(name)
+
+    def resolve(self, model: str) -> list[Target]:
+        # Chain entries are real model names, never other aliases: no loops, easy to read.
+        names = self._routes.get(model, [model])
+        targets = [
+            Target(provider, name)
+            for name in names
+            if (provider := self._provider_for(name)) is not None  # skip unconfigured providers
+        ]
+        if not targets:
             raise UnknownModel(model)
-        return provider
+        return targets
 
 
 OPENAI_API_URL = "https://api.openai.com/v1"
@@ -60,4 +81,4 @@ def build_router(settings: Settings, client: httpx2.AsyncClient) -> ProviderRout
         providers["openai"] = OpenAICompatProvider(
             base_url=openai_url, api_key=openai_key, client=client, timeout_seconds=timeout
         )
-    return ProviderRouter(providers)
+    return ProviderRouter(providers, routes=settings.model_routes)

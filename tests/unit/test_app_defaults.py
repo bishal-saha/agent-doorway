@@ -11,5 +11,5 @@ def test_default_app_starts_and_stops(settings: Settings) -> None:
     app = create_app(settings)
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
-        assert isinstance(app.state.providers.resolve("mock"), MockProvider)
+        assert isinstance(app.state.providers.resolve("mock")[0].provider, MockProvider)
         assert [probe.name for probe in app.state.probes] == ["postgres", "redis"]

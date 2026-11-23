@@ -7,6 +7,7 @@ the gateway (``base_url=".../v1"``) with a tenant key and it works unchanged.
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -198,7 +199,9 @@ async def chat_completions(
 ) -> dict[str, Any] | StreamingResponse:
     canonical = to_canonical(body)
     providers: ProviderRouter = request.app.state.providers
-    provider = providers.resolve(canonical.model)
+    # Phase 3 step 5 tries the whole chain; for now, the first target.
+    target = providers.resolve(canonical.model)[0]
+    provider, canonical = target.provider, replace(canonical, model=target.model)
     completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     if body.stream:
         events = await prime(provider.stream(canonical))

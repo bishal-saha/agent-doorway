@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Any OpenAI-compatible server, including the /v1 part, e.g. http://localhost:11434/v1.
     openai_base_url: str | None = None
     mock_provider_enabled: bool = True
+    # Aliases with ordered fallback chains, as JSON in DOORWAY_MODEL_ROUTES, e.g.
+    # {"smart": ["claude-sonnet-5-5", "gpt-5", "mock"]}.
+    model_routes: dict[str, list[str]] = Field(default_factory=dict)
     upstream_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
 
     @field_validator("anthropic_api_key", "openai_api_key", "openai_base_url", mode="before")

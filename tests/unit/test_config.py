@@ -101,3 +101,8 @@ def test_upstream_timeout_bounds(monkeypatch: pytest.MonkeyPatch, value: str) ->
     monkeypatch.setenv("DOORWAY_UPSTREAM_TIMEOUT_SECONDS", value)
     with pytest.raises(ValidationError):
         make_settings()
+
+
+def test_model_routes_from_env_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOORWAY_MODEL_ROUTES", '{"smart": ["claude-sonnet-5-5", "mock"]}')
+    assert make_settings().model_routes == {"smart": ["claude-sonnet-5-5", "mock"]}
