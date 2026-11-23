@@ -13,13 +13,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent_doorway.api.auth import require_principal
 from agent_doorway.api.errors import (
     GatewayError,
     anthropic_error_body,
     from_provider_error,
     refuse_unsupported,
 )
+from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
 from agent_doorway.auth.principal import Principal
 from agent_doorway.providers.base import (
@@ -144,7 +144,7 @@ async def stream_body(
 async def messages(
     body: MessagesRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_principal)],
+    principal: Annotated[Principal, Depends(enforce_rate_limit)],
 ) -> JSONResponse | StreamingResponse:
     canonical = to_canonical(body)
     dispatcher: Dispatcher = request.app.state.dispatcher

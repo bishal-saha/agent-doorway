@@ -31,11 +31,18 @@ _TYPES: dict[ErrorKind, str] = {
 
 
 class GatewayError(Exception):
-    def __init__(self, status: int, kind: ErrorKind, message: str) -> None:
+    def __init__(
+        self,
+        status: int,
+        kind: ErrorKind,
+        message: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.kind = kind
         self.message = message
+        self.headers = headers  # e.g. Retry-After on a 429
 
 
 def refuse_unsupported(extra: dict[str, Any] | None, names: tuple[str, ...]) -> None:
@@ -81,7 +88,9 @@ def error_body(path: str, kind: ErrorKind, message: str) -> dict[str, Any]:
 
 def _render(request: Request, error: GatewayError) -> JSONResponse:
     return JSONResponse(
-        error_body(request.url.path, error.kind, error.message), status_code=error.status
+        error_body(request.url.path, error.kind, error.message),
+        status_code=error.status,
+        headers=error.headers,
     )
 
 

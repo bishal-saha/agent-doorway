@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     breaker_window_seconds: float = Field(default=60.0, gt=0, le=3600)
     breaker_cooldown_seconds: float = Field(default=30.0, gt=0, le=3600)
     breaker_trial_timeout_seconds: float = Field(default=10.0, gt=0, le=600)
+    # Token buckets: requests per minute (bursts up to the same number). 0 turns a limit off.
+    rate_limit_key_per_minute: int = Field(default=600, ge=0)
+    rate_limit_tenant_per_minute: int = Field(default=3000, ge=0)
 
     @field_validator("anthropic_api_key", "openai_api_key", "openai_base_url", mode="before")
     @classmethod

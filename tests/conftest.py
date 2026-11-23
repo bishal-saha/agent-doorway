@@ -1,6 +1,7 @@
 import os
 import uuid
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from agent_doorway.config import Settings
 from agent_doorway.providers.mock import MockProvider
 from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.breaker import Breaker, BreakerConfig, MemoryBreaker
+from agent_doorway.reliability.ratelimit import MemoryLimiter
 
 # A well-formed key that only the fake authenticator below knows about.
 TEST_KEY = "dw_00000000_" + "t" * 43
@@ -62,21 +64,34 @@ def test_key() -> str:
 
 
 @pytest.fixture
+def test_principal() -> Principal:
+    return TEST_PRINCIPAL
+
+
+@pytest.fixture
 def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {TEST_KEY}"}
 
 
 @pytest.fixture
 def make_client(settings: Settings) -> Callable[..., TestClient]:
-    """Build a test client; pass a router to swap the providers (e.g. one that fails)."""
+    """Build a test client. Swap the providers, breaker or keys, or override settings by name:
+    ``make_client(router=..., keys={...}, rate_limit_key_per_minute=2)``.
+    """
 
-    def make(router: ProviderRouter | None = None, breaker: Breaker | None = None) -> TestClient:
+    def make(
+        router: ProviderRouter | None = None,
+        breaker: Breaker | None = None,
+        keys: dict[str, Principal] | None = None,
+        **overrides: Any,
+    ) -> TestClient:
         app = create_app(
-            settings,
+            settings.model_copy(update=overrides),
             probes=[],  # unit tests never touch real Postgres/Redis
-            authenticator=FakeAuthenticator({TEST_KEY: TEST_PRINCIPAL}),
+            authenticator=FakeAuthenticator(keys or {TEST_KEY: TEST_PRINCIPAL}),
             router=router or ProviderRouter({"mock": MockProvider()}),
             breaker=breaker or MemoryBreaker(BreakerConfig()),
+            limiter=MemoryLimiter(),
         )
         return TestClient(app)
 
