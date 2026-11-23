@@ -49,6 +49,15 @@ jobs:
           persist-credentials: false
       - run: docker compose up -d --build --wait
       - run: curl -fsS http://localhost:8080/readyz
+      - name: Create a key and call the mock model
+        run: |
+          docker compose exec -T gateway doorway tenants create demo --name Demo
+          docker compose exec -T gateway doorway teams create demo ci
+          KEY=$(docker compose exec -T gateway doorway keys create demo ci --name smoke)
+          echo "::add-mask::$KEY"
+          curl -fsS http://localhost:8080/v1/chat/completions \
+            -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d '{"model": "mock", "messages": [{"role": "user", "content": "ping"}]}'
       - if: failure()
         run: docker compose logs
       - if: always()

@@ -1,0 +1,15 @@
+from fastapi.testclient import TestClient
+
+from agent_doorway.api.app import create_app
+from agent_doorway.config import Settings
+from agent_doorway.providers.mock import MockProvider
+
+
+def test_default_app_starts_and_stops(settings: Settings) -> None:
+    # No authenticator/router/probes passed: the production defaults are built. Nothing connects
+    # until a request needs it, so start-up and shutdown work without Postgres or Redis.
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+        assert isinstance(app.state.providers.resolve("mock"), MockProvider)
+        assert [probe.name for probe in app.state.probes] == ["postgres", "redis"]

@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 
+import httpx2
 from fastapi import FastAPI
 
 from agent_doorway import __version__
@@ -13,8 +14,7 @@ from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
-from agent_doorway.providers.mock import MockProvider
-from agent_doorway.providers.router import ProviderRouter
+from agent_doorway.providers.router import ProviderRouter, build_router
 
 
 def create_app(
@@ -34,8 +34,11 @@ def create_app(
         # create_async_engine connects lazily, so building it here touches no network.
         engine = make_engine(settings.database_url)
         authenticator = SqlAuthenticator(make_sessionmaker(engine))
+    http_client = None
     if router is None:
-        router = ProviderRouter({"mock": MockProvider()})
+        # One shared HTTP client (one connection pool) for all upstream providers.
+        http_client = httpx2.AsyncClient()
+        router = build_router(settings, http_client)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -44,6 +47,8 @@ def create_app(
             await probe.close()
         if engine is not None:
             await engine.dispose()
+        if http_client is not None:
+            await http_client.aclose()
 
     app = FastAPI(title="Agent Doorway", version=__version__, lifespan=lifespan)
     app.state.settings = settings

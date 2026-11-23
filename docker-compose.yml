@@ -2,6 +2,9 @@
 # Credentials here are for local development only.
 name: agent-doorway
 
+x-database-env: &database-env
+  DOORWAY_DATABASE_URL: postgresql+asyncpg://doorway:doorway@postgres:5432/doorway
+
 services:
   postgres:
     image: postgres:16
@@ -25,17 +28,31 @@ services:
       timeout: 3s
       retries: 10
 
-  gateway:
+  # One-shot: applies database migrations, then exits. The gateway starts only if it succeeded.
+  migrate:
     build: .
+    command: ["doorway", "db", "upgrade"]
     environment:
-      DOORWAY_ENV: dev
-      DOORWAY_DATABASE_URL: postgresql+asyncpg://doorway:doorway@postgres:5432/doorway
-      DOORWAY_REDIS_URL: redis://redis:6379/0
-    ports:
-      - "8080:8080"
+      <<: *database-env
     depends_on:
       postgres:
         condition: service_healthy
+
+  gateway:
+    build: .
+    environment:
+      <<: *database-env
+      DOORWAY_ENV: dev
+      DOORWAY_REDIS_URL: redis://redis:6379/0
+      # Provider settings from your shell or .env; unset (empty) means that provider is off.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DOORWAY_OPENAI_BASE_URL: ${DOORWAY_OPENAI_BASE_URL:-}
+    ports:
+      - "8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 

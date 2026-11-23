@@ -24,8 +24,10 @@ doorway = "agent_doorway.cli.main:app"
 
 [dependency-groups]
 dev = [
+    "anthropic>=2.12.0",
     "anyio>=4",
     "mypy>=1.13",
+    "openai>=3.57.0",
     "pytest>=8",
     "ruff>=0.8",
     "testcontainers[postgres,redis]>=4.8",

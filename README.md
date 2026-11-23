@@ -12,19 +12,54 @@ identity, policy, budgets, reliability and audit on every one of them.
 It is a **reference implementation**, not a product competitor: every design decision is written
 down (see [`docs/adr/`](docs/adr/)) and, where possible, backed by a published measurement.
 
-> **Status:** phase 1 of 10 (skeleton). The gateway starts, checks its dependencies and ships with
-> CI, but does not proxy any AI traffic yet. See the roadmap below.
+> **Status:** phase 2 of 10 (core proxy). Tenants, hashed API keys, and OpenAI- and
+> Anthropic-compatible endpoints (streaming) in front of Anthropic, any OpenAI-compatible server or
+> a built-in mock. Policies, budgets and audit come next; see the roadmap below.
 
 ## Quick start
 
-Requires Docker. No API keys needed.
+Requires Docker. No provider API key needed: the built-in `mock` model answers every request.
 
 ```bash
-docker compose up -d --build --wait
-curl localhost:8080/readyz
-# {"status":"ready","checks":{"postgres":"ok","redis":"ok"}}
+docker compose up -d --build --wait     # Postgres, Redis, migrations, gateway
+docker compose exec gateway doorway tenants create acme --name "Acme Ltd"
+docker compose exec gateway doorway teams create acme support
+# -T: no terminal, so only the key (stdout) is captured, not the messages (stderr)
+KEY=$(docker compose exec -T gateway doorway keys create acme support --name demo)
+
+curl localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"model": "mock", "messages": [{"role": "user", "content": "Where is my order?"}]}'
+
 docker compose down -v
 ```
+
+The key is printed once and only its sha256 hash is stored. `doorway keys list acme` shows
+prefixes; `doorway keys revoke <prefix>` stops a key on its next request.
+
+## Use it from the official SDKs
+
+Change the base URL and the key; nothing else.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key=KEY)
+client.chat.completions.create(model="mock", messages=[{"role": "user", "content": "hi"}])
+```
+
+```python
+from anthropic import Anthropic
+
+client = Anthropic(base_url="http://localhost:8080", api_key=KEY)
+client.messages.create(model="mock", max_tokens=100, messages=[{"role": "user", "content": "hi"}])
+```
+
+Both support `stream=True`. Models named `claude-*` go to Anthropic when `ANTHROPIC_API_KEY` is
+set; other names go to an OpenAI-compatible server when `OPENAI_API_KEY` or
+`DOORWAY_OPENAI_BASE_URL` is set, in your shell or a `.env` file; Compose passes them to the
+gateway (see [`.env.example`](.env.example)). Phase 2 is text only:
+requests with tools or images are refused with a clear 400.
 
 ## Development
 
@@ -34,10 +69,12 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 uv sync                 # install dependencies
 make check              # lint, format check, mypy (strict), unit tests
 make test-integration   # tests against real Postgres and Redis containers (needs Docker)
+uv run doorway db upgrade   # create the tables (needs a reachable Postgres)
 uv run doorway serve    # run the gateway locally on :8080
 ```
 
 Configuration is read from `DOORWAY_*` environment variables; see [`.env.example`](.env.example).
+Design decisions are recorded in [`docs/adr/`](docs/adr/) (0003 explains the canonical chat model).
 
 ## Roadmap
 

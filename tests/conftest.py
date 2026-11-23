@@ -55,6 +55,11 @@ def settings() -> Settings:
 
 
 @pytest.fixture
+def test_key() -> str:
+    return TEST_KEY
+
+
+@pytest.fixture
 def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {TEST_KEY}"}
 
