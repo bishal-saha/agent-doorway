@@ -1,9 +1,13 @@
-"""Typed configuration, read from DOORWAY_* environment variables (and an optional .env file)."""
+"""Typed configuration, read from DOORWAY_* environment variables (and an optional .env file).
+
+Provider keys also accept their usual names (ANTHROPIC_API_KEY, OPENAI_API_KEY), so a key that is
+already in the environment needs no renaming.
+"""
 
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,7 +16,11 @@ class Settings(BaseSettings):
 
     # hide_input_in_errors: a bad value (e.g. a DSN missing +asyncpg) must not print its password.
     model_config = SettingsConfigDict(
-        env_prefix="DOORWAY_", env_file=".env", extra="ignore", hide_input_in_errors=True
+        env_prefix="DOORWAY_",
+        env_file=".env",
+        extra="ignore",
+        hide_input_in_errors=True,
+        validate_by_name=True,  # Settings(anthropic_api_key=...) works in code and tests
     )
 
     env: Literal["dev", "test", "prod"] = "dev"
@@ -20,6 +28,28 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     probe_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+    # Providers. Each one is enabled by its settings; none is needed to run or test the gateway.
+    # SecretStr: printing or logging the settings shows "**********", never the key.
+    anthropic_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("DOORWAY_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+    )
+    anthropic_base_url: str = "https://api.anthropic.com"
+    openai_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("DOORWAY_OPENAI_API_KEY", "OPENAI_API_KEY"),
+    )
+    # Any OpenAI-compatible server, including the /v1 part, e.g. http://localhost:11434/v1.
+    openai_base_url: str | None = None
+    mock_provider_enabled: bool = True
+    upstream_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
+    @field_validator("anthropic_api_key", "openai_api_key", "openai_base_url", mode="before")
+    @classmethod
+    def _empty_means_unset(cls, value: object) -> object:
+        # "ANTHROPIC_API_KEY=" in a .env file means "not set", not "a key that is empty".
+        return None if value == "" else value
 
     @field_validator("database_url")
     @classmethod

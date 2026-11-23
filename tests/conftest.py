@@ -1,3 +1,4 @@
+import os
 import uuid
 from collections.abc import Callable
 
@@ -30,6 +31,22 @@ class FakeAuthenticator:
 
     async def authenticate(self, raw_key: str) -> Principal | None:
         return self._keys.get(raw_key)
+
+
+# Plain provider variables the settings also read (see config.py).
+PROVIDER_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests see only the environment they set themselves.
+
+    A developer's shell often has ANTHROPIC_API_KEY or DOORWAY_* set; without this, a test could
+    pick up a real key or a local database URL.
+    """
+    for name in list(os.environ):
+        if name.startswith("DOORWAY_") or name in PROVIDER_ENV:
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture

@@ -1,5 +1,5 @@
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from agent_doorway.config import Settings
 
@@ -7,18 +7,6 @@ from agent_doorway.config import Settings
 def make_settings() -> Settings:
     # _env_file=None: a developer's local .env must never leak into tests.
     return Settings(_env_file=None)  # type: ignore[call-arg]
-
-
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (
-        "DOORWAY_ENV",
-        "DOORWAY_DATABASE_URL",
-        "DOORWAY_REDIS_URL",
-        "DOORWAY_LOG_LEVEL",
-        "DOORWAY_PROBE_TIMEOUT_SECONDS",
-    ):
-        monkeypatch.delenv(name, raising=False)
 
 
 def test_defaults() -> None:
@@ -69,3 +57,47 @@ def test_bad_dsn_error_hides_password(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValidationError) as excinfo:
         make_settings()
     assert "Sup3rS3cret" not in str(excinfo.value)
+
+
+def test_provider_defaults() -> None:
+    s = make_settings()
+    assert s.anthropic_api_key is None
+    assert s.anthropic_base_url == "https://api.anthropic.com"
+    assert s.openai_api_key is None
+    assert s.openai_base_url is None
+    assert s.mock_provider_enabled is True
+    assert s.upstream_timeout_seconds == 60
+
+
+def test_settings_reads_plain_anthropic_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The usual name works, so an existing ANTHROPIC_API_KEY needs no renaming.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-plain")
+    assert make_settings().anthropic_api_key == SecretStr("sk-ant-test-plain")
+
+
+def test_doorway_prefixed_key_also_works(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOORWAY_OPENAI_API_KEY", "sk-test-prefixed")
+    monkeypatch.setenv("DOORWAY_OPENAI_BASE_URL", "http://localhost:11434/v1")
+    s = make_settings()
+    assert s.openai_api_key == SecretStr("sk-test-prefixed")
+    assert s.openai_base_url == "http://localhost:11434/v1"
+
+
+def test_provider_keys_are_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-hidden")
+    s = make_settings()
+    assert "sk-ant-test-hidden" not in repr(s)
+    assert "sk-ant-test-hidden" not in str(s.model_dump())
+
+
+def test_empty_provider_key_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    # "ANTHROPIC_API_KEY=" in a .env file means "not set", not "a key that is empty".
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    assert make_settings().anthropic_api_key is None
+
+
+@pytest.mark.parametrize("value", ["0", "601"])
+def test_upstream_timeout_bounds(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("DOORWAY_UPSTREAM_TIMEOUT_SECONDS", value)
+    with pytest.raises(ValidationError):
+        make_settings()
