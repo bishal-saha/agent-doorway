@@ -6,27 +6,51 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from agent_doorway import __version__
-from agent_doorway.api import health
+from agent_doorway.admin.service import SqlAuthenticator
+from agent_doorway.api import health, openai_compat
+from agent_doorway.api.errors import install_error_handlers
+from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
+from agent_doorway.db.engine import make_engine, make_sessionmaker
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
+from agent_doorway.providers.mock import MockProvider
+from agent_doorway.providers.router import ProviderRouter
 
 
-def create_app(settings: Settings | None = None, probes: Sequence[Probe] | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    probes: Sequence[Probe] | None = None,
+    authenticator: Authenticator | None = None,
+    router: ProviderRouter | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
-    owned: list[PostgresProbe | RedisProbe] = []
+    owned_probes: list[PostgresProbe | RedisProbe] = []
     if probes is None:
         # Production default: probe the real dependencies, and close them on shutdown.
-        owned = [PostgresProbe(settings.database_url), RedisProbe(settings.redis_url)]
-        probes = owned
+        owned_probes = [PostgresProbe(settings.database_url), RedisProbe(settings.redis_url)]
+        probes = owned_probes
+    engine = None
+    if authenticator is None:
+        # create_async_engine connects lazily, so building it here touches no network.
+        engine = make_engine(settings.database_url)
+        authenticator = SqlAuthenticator(make_sessionmaker(engine))
+    if router is None:
+        router = ProviderRouter({"mock": MockProvider()})
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
-        for probe in owned:
+        for probe in owned_probes:
             await probe.close()
+        if engine is not None:
+            await engine.dispose()
 
     app = FastAPI(title="Agent Doorway", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.probes = list(probes)
+    app.state.authenticator = authenticator
+    app.state.providers = router
+    install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(openai_compat.router)
     return app
