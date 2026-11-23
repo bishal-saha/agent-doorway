@@ -6,15 +6,33 @@ the gateway (``base_url=".../v1"``) with a tenant key and it works unchanged.
 
 import time
 import uuid
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_doorway.api.auth import require_principal
-from agent_doorway.api.errors import GatewayError, refuse_unsupported
+from agent_doorway.api.errors import (
+    GatewayError,
+    from_provider_error,
+    openai_error_body,
+    refuse_unsupported,
+)
+from agent_doorway.api.streaming import prime, sse
 from agent_doorway.auth.principal import Principal
-from agent_doorway.providers.base import ChatRequest, ChatResponse, Message, StopReason
+from agent_doorway.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    Message,
+    ProviderError,
+    StopReason,
+    StreamEnd,
+    StreamEvent,
+    TextDelta,
+    Usage,
+)
 from agent_doorway.providers.router import ProviderRouter
 
 DEFAULT_MAX_TOKENS = 1024
@@ -106,8 +124,15 @@ def to_canonical(body: ChatCompletionRequest) -> ChatRequest:
     )
 
 
+def usage_body(usage: Usage) -> dict[str, int]:
+    return {
+        "prompt_tokens": usage.input_tokens,
+        "completion_tokens": usage.output_tokens,
+        "total_tokens": usage.input_tokens + usage.output_tokens,
+    }
+
+
 def completion_body(completion_id: str, created: int, response: ChatResponse) -> dict[str, Any]:
-    usage = response.usage
     return {
         "id": completion_id,
         "object": "chat.completion",
@@ -120,22 +145,68 @@ def completion_body(completion_id: str, created: int, response: ChatResponse) ->
                 "finish_reason": FINISH_REASONS[response.stop_reason],
             }
         ],
-        "usage": {
-            "prompt_tokens": usage.input_tokens,
-            "completion_tokens": usage.output_tokens,
-            "total_tokens": usage.input_tokens + usage.output_tokens,
-        },
+        "usage": usage_body(response.usage),
     }
 
 
-@router.post("/v1/chat/completions")
+async def stream_body(
+    events: AsyncGenerator[StreamEvent],
+    completion_id: str,
+    created: int,
+    model: str,
+    include_usage: bool,
+) -> AsyncIterator[str]:
+    def chunk(delta: dict[str, str], finish_reason: str | None = None) -> dict[str, Any]:
+        return {
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        }
+
+    end: StreamEnd | None = None
+    try:
+        yield sse(chunk({"role": "assistant", "content": ""}))
+        async for event in events:
+            if isinstance(event, TextDelta):
+                yield sse(chunk({"content": event.text}))
+            else:
+                end = event
+    except ProviderError as exc:
+        # Too late for an HTTP status: report in the stream and stop without [DONE], so the
+        # client can tell the answer is incomplete.
+        error = from_provider_error(exc)
+        yield sse(openai_error_body(error.kind, error.message))
+        return
+    finally:
+        await events.aclose()
+    if end is None:
+        return
+    yield sse(chunk({}, FINISH_REASONS[end.stop_reason]))
+    if include_usage:
+        usage_chunk = {**chunk({}), "choices": [], "usage": usage_body(end.usage)}
+        yield sse(usage_chunk)
+    yield "data: [DONE]\n\n"
+
+
+@router.post("/v1/chat/completions", response_model=None)
 async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
     principal: Annotated[Principal, Depends(require_principal)],
-) -> dict[str, Any]:
+) -> dict[str, Any] | StreamingResponse:
     canonical = to_canonical(body)
     providers: ProviderRouter = request.app.state.providers
     provider = providers.resolve(canonical.model)
+    completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
+    if body.stream:
+        events = await prime(provider.stream(canonical))
+        include_usage = body.stream_options is not None and body.stream_options.include_usage
+        return StreamingResponse(
+            stream_body(events, completion_id, created, canonical.model, include_usage),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
     response = await provider.complete(canonical)
-    return completion_body(f"chatcmpl-{uuid.uuid4().hex}", int(time.time()), response)
+    return completion_body(completion_id, created, response)

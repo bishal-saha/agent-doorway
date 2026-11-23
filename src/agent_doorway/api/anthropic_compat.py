@@ -6,15 +6,31 @@ unchanged.
 """
 
 import uuid
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_doorway.api.auth import require_principal
-from agent_doorway.api.errors import GatewayError, refuse_unsupported
+from agent_doorway.api.errors import (
+    GatewayError,
+    anthropic_error_body,
+    from_provider_error,
+    refuse_unsupported,
+)
+from agent_doorway.api.streaming import prime, sse
 from agent_doorway.auth.principal import Principal
-from agent_doorway.providers.base import ChatRequest, ChatResponse, Message
+from agent_doorway.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    Message,
+    ProviderError,
+    StreamEnd,
+    StreamEvent,
+    TextDelta,
+)
 from agent_doorway.providers.router import ProviderRouter
 
 router = APIRouter()
@@ -80,13 +96,66 @@ def message_body(message_id: str, response: ChatResponse) -> dict[str, Any]:
     }
 
 
-@router.post("/v1/messages")
+async def stream_body(
+    events: AsyncGenerator[StreamEvent], message_id: str, model: str
+) -> AsyncIterator[str]:
+    def emit(event: str, **data: Any) -> str:
+        return sse({"type": event, **data}, event=event)
+
+    end: StreamEnd | None = None
+    try:
+        start: dict[str, Any] = {
+            "id": message_id,
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [],
+            "stop_reason": None,
+            "stop_sequence": None,
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        }
+        yield emit("message_start", message=start)
+        yield emit("content_block_start", index=0, content_block={"type": "text", "text": ""})
+        async for event in events:
+            if isinstance(event, TextDelta):
+                delta = {"type": "text_delta", "text": event.text}
+                yield emit("content_block_delta", index=0, delta=delta)
+            else:
+                end = event
+    except ProviderError as exc:
+        # Too late for an HTTP status: the Anthropic stream format has an "error" event for this.
+        error = from_provider_error(exc)
+        yield sse(anthropic_error_body(error.kind, error.message), event="error")
+        return
+    finally:
+        await events.aclose()
+    if end is None:
+        return
+    yield emit("content_block_stop", index=0)
+    # The canonical stream reports usage at the end, so input tokens travel here too.
+    usage = {"input_tokens": end.usage.input_tokens, "output_tokens": end.usage.output_tokens}
+    yield emit(
+        "message_delta", delta={"stop_reason": end.stop_reason, "stop_sequence": None}, usage=usage
+    )
+    yield emit("message_stop")
+
+
+@router.post("/v1/messages", response_model=None)
 async def messages(
     body: MessagesRequest,
     request: Request,
     principal: Annotated[Principal, Depends(require_principal)],
-) -> dict[str, Any]:
+) -> dict[str, Any] | StreamingResponse:
     canonical = to_canonical(body)
     providers: ProviderRouter = request.app.state.providers
-    response = await providers.resolve(canonical.model).complete(canonical)
-    return message_body(f"msg_{uuid.uuid4().hex}", response)
+    provider = providers.resolve(canonical.model)
+    message_id = f"msg_{uuid.uuid4().hex}"
+    if body.stream:
+        events = await prime(provider.stream(canonical))
+        return StreamingResponse(
+            stream_body(events, message_id, canonical.model),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
+    response = await provider.complete(canonical)
+    return message_body(message_id, response)
