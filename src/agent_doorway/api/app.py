@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from agent_doorway import __version__
 from agent_doorway.admin.service import SqlAuthenticator
-from agent_doorway.api import health, openai_compat
+from agent_doorway.api import anthropic_compat, health, openai_compat
 from agent_doorway.api.errors import install_error_handlers
 from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
@@ -53,4 +53,5 @@ def create_app(
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)
+    app.include_router(anthropic_compat.router)
     return app
