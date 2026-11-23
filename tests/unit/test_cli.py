@@ -4,6 +4,7 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_doorway.cli import main as cli
+from agent_doorway.config import get_settings
 
 runner = CliRunner()
 
@@ -47,9 +48,9 @@ def test_serve_bad_config_exits_cleanly(monkeypatch: pytest.MonkeyPatch) -> None
     calls = capture_uvicorn(monkeypatch)
     monkeypatch.setenv("DOORWAY_ENV", "staging")
     monkeypatch.setenv("DOORWAY_DATABASE_URL", "postgresql://admin:Sup3rS3cret@db/app")
-    cli.get_settings.cache_clear()
+    get_settings.cache_clear()
     result = runner.invoke(cli.app, ["serve"])
-    cli.get_settings.cache_clear()
+    get_settings.cache_clear()
     assert result.exit_code == 2
     assert calls == {}  # the server never starts
     assert "Invalid configuration" in result.output

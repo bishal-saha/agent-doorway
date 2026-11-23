@@ -1,15 +1,19 @@
-"""`doorway` CLI entry point. Later phases add tenants, keys, policy and audit commands."""
+"""`doorway` CLI entry point. Later phases add policy, usage and audit commands."""
 
 from typing import Annotated
 
 import typer
 import uvicorn
-from pydantic import ValidationError
 
 from agent_doorway import __version__
-from agent_doorway.config import get_settings
+from agent_doorway.cli import admin
+from agent_doorway.cli.common import load_settings_or_exit
 
 app = typer.Typer(help="Agent Doorway: a control plane for company AI.", no_args_is_help=True)
+app.add_typer(admin.db_app, name="db")
+app.add_typer(admin.tenants_app, name="tenants")
+app.add_typer(admin.teams_app, name="teams")
+app.add_typer(admin.keys_app, name="keys")
 
 
 def _print_version(value: bool) -> None:
@@ -35,17 +39,9 @@ def serve(
     reload: Annotated[bool, typer.Option(help="Restart on code changes (dev only).")] = False,
 ) -> None:
     """Run the gateway HTTP server."""
-    # Validate the configuration here, before uvicorn starts, so a mistake is reported in a few
-    # clear lines instead of a long traceback. Only field names and messages are printed: never
-    # the input values, which can contain passwords.
-    try:
-        get_settings()
-    except ValidationError as exc:
-        typer.echo("Invalid configuration:", err=True)
-        for error in exc.errors():
-            field = "DOORWAY_" + "_".join(str(part) for part in error["loc"]).upper()
-            typer.echo(f"  {field}: {error['msg']}", err=True)
-        raise typer.Exit(code=2) from None
+    # Validate the configuration before uvicorn starts, so a mistake is reported in a few clear
+    # lines instead of a long traceback.
+    load_settings_or_exit()
     uvicorn.run(
         "agent_doorway.api.app:create_app",
         factory=True,
