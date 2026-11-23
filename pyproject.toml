@@ -8,11 +8,13 @@ license-files = ["LICENSE"]
 authors = [{ name = "Bishal Saha" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.115",
     "pydantic-settings>=2.6",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.16.2",
     "mypy>=1.13",
     "pytest>=8",
     "ruff>=0.8",
