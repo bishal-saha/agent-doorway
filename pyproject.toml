@@ -13,7 +13,12 @@ dependencies = [
     "pydantic-settings>=2.6",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0",
+    "typer>=0.15",
+    "uvicorn[standard]>=0.32",
 ]
+
+[project.scripts]
+doorway = "agent_doorway.cli.main:app"
 
 [dependency-groups]
 dev = [
