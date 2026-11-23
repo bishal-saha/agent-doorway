@@ -9,20 +9,16 @@ import httpx2
 from agent_doorway.providers.base import (
     ChatRequest,
     ChatResponse,
-    ProviderError,
     StopReason,
     StreamEnd,
     StreamEvent,
     TextDelta,
     Usage,
 )
+from agent_doorway.providers.http import PARSE_ERRORS, HttpProvider
 from agent_doorway.providers.sse import iter_sse
 
 ANTHROPIC_VERSION = "2023-06-01"
-# Statuses where trying again later can succeed (529 is Anthropic's "overloaded").
-RETRYABLE_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
-# What a response that isn't the JSON we expect raises while we read it.
-PARSE_ERRORS = (ValueError, KeyError, TypeError, IndexError, AttributeError)
 # In-stream error types mapped to the HTTP status they would have had.
 STREAM_ERROR_STATUS = {"overloaded_error": 529, "rate_limit_error": 429, "api_error": 500}
 
@@ -33,27 +29,18 @@ def stop_reason(value: object) -> StopReason:
     return "end_turn"  # end_turn, and anything newer this phase doesn't model yet
 
 
-def error_message(body: bytes, status: int) -> str:
-    try:
-        message = json.loads(body)["error"]["message"]
-    except (ValueError, KeyError, TypeError):
-        return f"HTTP {status}"
-    return str(message)
-
-
-class AnthropicProvider:
+class AnthropicProvider(HttpProvider):
     name = "anthropic"
 
     def __init__(
         self, api_key: str, base_url: str, client: httpx2.AsyncClient, timeout_seconds: float
     ) -> None:
-        self._api_key = api_key
+        super().__init__(api_key, client, timeout_seconds)
+        self._key = api_key
         self._url = base_url.rstrip("/") + "/v1/messages"
-        self._client = client
-        self._timeout = timeout_seconds
 
     def _headers(self) -> dict[str, str]:
-        return {"x-api-key": self._api_key, "anthropic-version": ANTHROPIC_VERSION}
+        return {"x-api-key": self._key, "anthropic-version": ANTHROPIC_VERSION}
 
     def _payload(self, request: ChatRequest, stream: bool) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -68,19 +55,6 @@ class AnthropicProvider:
         if stream:
             payload["stream"] = True
         return payload
-
-    def _error(self, status: int | None, message: str, retryable: bool) -> ProviderError:
-        # Belt and braces: never let the key reach an exception, a log line or a client.
-        return ProviderError(
-            self.name, status, message.replace(self._api_key, "[redacted]"), retryable
-        )
-
-    def _http_error(self, status: int, body: bytes) -> ProviderError:
-        return self._error(status, error_message(body, status), status in RETRYABLE_STATUSES)
-
-    def _network_error(self, exc: httpx2.HTTPError) -> ProviderError:
-        # Only the exception type: its text can include the URL and other details.
-        return self._error(None, type(exc).__name__, retryable=True)
 
     async def complete(self, request: ChatRequest) -> ChatResponse:
         try:
@@ -105,8 +79,7 @@ class AnthropicProvider:
                 usage=usage,
             )
         except PARSE_ERRORS:
-            # Not JSON, or JSON of the wrong shape (e.g. a wrong base URL serving HTML).
-            raise self._error(None, "malformed upstream response", retryable=False) from None
+            raise self._malformed() from None
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
         input_tokens = output_tokens = 0
@@ -144,6 +117,5 @@ class AnthropicProvider:
         except httpx2.HTTPError as exc:
             raise self._network_error(exc) from None
         except PARSE_ERRORS:
-            # Not JSON, or JSON of the wrong shape (e.g. a wrong base URL serving HTML).
-            raise self._error(None, "malformed upstream response", retryable=False) from None
+            raise self._malformed() from None
         raise self._error(None, "stream ended before message_stop", retryable=True)
