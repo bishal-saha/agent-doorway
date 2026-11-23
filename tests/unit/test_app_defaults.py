@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from agent_doorway.api.app import create_app
 from agent_doorway.config import Settings
 from agent_doorway.providers.mock import MockProvider
+from agent_doorway.reliability.failopen import FailOpenBreaker, FailOpenLimiter
 
 
 def test_default_app_starts_and_stops(settings: Settings) -> None:
@@ -13,3 +14,9 @@ def test_default_app_starts_and_stops(settings: Settings) -> None:
         assert client.get("/healthz").status_code == 200
         assert isinstance(app.state.providers.resolve("mock")[0].provider, MockProvider)
         assert [probe.name for probe in app.state.probes] == ["postgres", "redis"]
+
+
+def test_default_app_builds_redis_reliability(settings: Settings) -> None:
+    app = create_app(settings)
+    assert isinstance(app.state.limiter, FailOpenLimiter)
+    assert isinstance(app.state.dispatcher.breaker, FailOpenBreaker)

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 import httpx2
 from fastapi import FastAPI
+from redis.asyncio import Redis
 
 from agent_doorway import __version__
 from agent_doorway.admin.service import SqlAuthenticator
@@ -15,9 +16,12 @@ from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
 from agent_doorway.providers.router import ProviderRouter, build_router
-from agent_doorway.reliability.breaker import Breaker, MemoryBreaker
+from agent_doorway.reliability.breaker import Breaker, RedisBreaker
 from agent_doorway.reliability.dispatch import Dispatcher, breaker_config, retry_policy
-from agent_doorway.reliability.ratelimit import MemoryLimiter, RateLimiter
+from agent_doorway.reliability.failopen import FailOpenBreaker, FailOpenLimiter
+from agent_doorway.reliability.ratelimit import RateLimiter, RedisLimiter
+
+REDIS_TIMEOUT = 1.0  # seconds, for the breaker/rate-limit Redis connection
 
 
 def create_app(
@@ -44,10 +48,17 @@ def create_app(
         # One shared HTTP client (one connection pool) for all upstream providers.
         http_client = httpx2.AsyncClient()
         router = build_router(settings, http_client)
-    if breaker is None:
-        breaker = MemoryBreaker(breaker_config(settings))
-    if limiter is None:
-        limiter = MemoryLimiter()
+    redis = None
+    if breaker is None or limiter is None:
+        # Breaker and rate-limit state live in Redis so every replica sees the same picture.
+        # Short timeouts: if Redis hangs, fail open within a second instead of stalling requests.
+        redis = Redis.from_url(
+            settings.redis_url, socket_connect_timeout=REDIS_TIMEOUT, socket_timeout=REDIS_TIMEOUT
+        )
+        if breaker is None:
+            breaker = FailOpenBreaker(RedisBreaker(redis, breaker_config(settings)))
+        if limiter is None:
+            limiter = FailOpenLimiter(RedisLimiter(redis))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -58,6 +69,8 @@ def create_app(
             await engine.dispose()
         if http_client is not None:
             await http_client.aclose()
+        if redis is not None:
+            await redis.aclose()
 
     app = FastAPI(title="Agent Doorway", version=__version__, lifespan=lifespan)
     app.state.settings = settings

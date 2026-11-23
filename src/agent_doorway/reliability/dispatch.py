@@ -99,6 +99,10 @@ class Dispatcher:
         self._sleep = sleep
         self._rand = rand
 
+    @property
+    def breaker(self) -> Breaker:
+        return self._breaker
+
     async def _run[T](
         self, request: ChatRequest, call: Callable[[Provider, ChatRequest], Awaitable[T]]
     ) -> tuple[T, Served]:

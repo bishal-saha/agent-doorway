@@ -12,9 +12,10 @@ identity, policy, budgets, reliability and audit on every one of them.
 It is a **reference implementation**, not a product competitor: every design decision is written
 down (see [`docs/adr/`](docs/adr/)) and, where possible, backed by a published measurement.
 
-> **Status:** phase 2 of 10 (core proxy). Tenants, hashed API keys, and OpenAI- and
-> Anthropic-compatible endpoints (streaming) in front of Anthropic, any OpenAI-compatible server or
-> a built-in mock. Policies, budgets and audit come next; see the roadmap below.
+> **Status:** phase 3 of 10 (reliability). Tenants, hashed API keys, OpenAI- and
+> Anthropic-compatible endpoints (streaming), retries, fallback chains, circuit breakers and rate
+> limits, in front of Anthropic, any OpenAI-compatible server or a built-in mock. Policies,
+> budgets and audit come next; see the roadmap below.
 
 ## Quick start
 
@@ -60,6 +61,28 @@ set; other names go to an OpenAI-compatible server when `OPENAI_API_KEY` or
 `DOORWAY_OPENAI_BASE_URL` is set, in your shell or a `.env` file; Compose passes them to the
 gateway (see [`.env.example`](.env.example)). Phase 2 is text only:
 requests with tools or images are refused with a clear 400.
+
+## Reliability
+
+Every request goes through retries (full-jitter backoff), an ordered fallback chain and a
+circuit breaker per target (provider and model); keys and tenants have token-bucket rate limits (429 with
+`Retry-After`). Breaker and rate-limit state live in Redis, shared by all replicas; if Redis is
+down the gateway fails open. See [ADR 0004](docs/adr/0004-reliability.md).
+
+Try a provider outage with no keys at all: the mock fails on purpose for `mock-error-<status>`.
+
+```bash
+# in .env: DOORWAY_MODEL_ROUTES={"smart": ["mock-error-503", "mock"]}
+docker compose up -d --build --wait
+curl -si localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "smart", "messages": [{"role": "user", "content": "hi"}]}' | grep -i x-doorway
+# x-doorway-model: mock
+# x-doorway-provider: mock
+# x-doorway-attempts: 4
+```
+
+After a few such requests the breaker for the failing target opens, and it is skipped at once.
 
 ## Development
 

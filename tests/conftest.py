@@ -83,15 +83,18 @@ def make_client(settings: Settings) -> Callable[..., TestClient]:
         router: ProviderRouter | None = None,
         breaker: Breaker | None = None,
         keys: dict[str, Principal] | None = None,
+        redis_reliability: bool = False,
         **overrides: Any,
     ) -> TestClient:
+        # redis_reliability=True: use the production defaults (breaker and limiter in Redis).
+        memory = not redis_reliability
         app = create_app(
             settings.model_copy(update=overrides),
             probes=[],  # unit tests never touch real Postgres/Redis
             authenticator=FakeAuthenticator(keys or {TEST_KEY: TEST_PRINCIPAL}),
             router=router or ProviderRouter({"mock": MockProvider()}),
-            breaker=breaker or MemoryBreaker(BreakerConfig()),
-            limiter=MemoryLimiter(),
+            breaker=breaker or (MemoryBreaker(BreakerConfig()) if memory else None),
+            limiter=MemoryLimiter() if memory else None,
         )
         return TestClient(app)
 
