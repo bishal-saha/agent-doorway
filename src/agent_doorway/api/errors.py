@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, Response
 
 from agent_doorway.providers.base import ProviderError
 from agent_doorway.providers.router import UnknownModel
+from agent_doorway.reliability.dispatch import AllTargetsFailed
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def anthropic_error_body(kind: ErrorKind, message: str) -> dict[str, Any]:
 
 
 def from_provider_error(exc: ProviderError) -> GatewayError:
-    # Never forward upstream bodies blindly: only a 400's message (it explains what was wrong
+    # Never forward upstream bodies blindly: only a 400's or 404's message (it explains what's wrong
     # with the request) goes back to the client. Everything else gets a generic message.
     log.warning(
         "upstream error: provider=%s status=%s message=%s", exc.provider, exc.status, exc.message
@@ -66,6 +67,9 @@ def from_provider_error(exc: ProviderError) -> GatewayError:
         return GatewayError(429, "rate_limit", f"Provider {exc.provider} is rate limiting.")
     if exc.status == 400:
         return GatewayError(400, "invalid_request", exc.message)
+    if exc.status == 404:
+        # e.g. a model name the upstream doesn't know: the client's to fix, not "try again".
+        return GatewayError(404, "not_found", exc.message)
     return GatewayError(502, "upstream", f"Provider {exc.provider} failed. Try again later.")
 
 
@@ -93,6 +97,13 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProviderError)
     async def provider_error(request: Request, exc: ProviderError) -> Response:
         return _render(request, from_provider_error(exc))
+
+    @app.exception_handler(AllTargetsFailed)
+    async def all_targets_failed(request: Request, exc: AllTargetsFailed) -> Response:
+        if exc.last is None:
+            message = f"All providers for model {exc.model!r} are temporarily unavailable."
+            return _render(request, GatewayError(503, "upstream", message))
+        return _render(request, from_provider_error(exc.last))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> Response:

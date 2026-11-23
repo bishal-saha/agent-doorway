@@ -7,11 +7,10 @@ the gateway (``base_url=".../v1"``) with a tenant key and it works unchanged.
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
-from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_doorway.api.auth import require_principal
@@ -21,7 +20,7 @@ from agent_doorway.api.errors import (
     openai_error_body,
     refuse_unsupported,
 )
-from agent_doorway.api.streaming import prime, sse
+from agent_doorway.api.streaming import served_headers, sse
 from agent_doorway.auth.principal import Principal
 from agent_doorway.providers.base import (
     ChatRequest,
@@ -34,7 +33,7 @@ from agent_doorway.providers.base import (
     TextDelta,
     Usage,
 )
-from agent_doorway.providers.router import ProviderRouter
+from agent_doorway.reliability.dispatch import Dispatcher
 
 DEFAULT_MAX_TOKENS = 1024
 
@@ -196,20 +195,18 @@ async def chat_completions(
     body: ChatCompletionRequest,
     request: Request,
     principal: Annotated[Principal, Depends(require_principal)],
-) -> dict[str, Any] | StreamingResponse:
+) -> JSONResponse | StreamingResponse:
     canonical = to_canonical(body)
-    providers: ProviderRouter = request.app.state.providers
-    # Phase 3 step 5 tries the whole chain; for now, the first target.
-    target = providers.resolve(canonical.model)[0]
-    provider, canonical = target.provider, replace(canonical, model=target.model)
+    dispatcher: Dispatcher = request.app.state.dispatcher
     completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     if body.stream:
-        events = await prime(provider.stream(canonical))
+        events, served = await dispatcher.stream(canonical)
         include_usage = body.stream_options is not None and body.stream_options.include_usage
         return StreamingResponse(
-            stream_body(events, completion_id, created, canonical.model, include_usage),
+            stream_body(events, completion_id, created, served.model, include_usage),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache"},
+            headers={"Cache-Control": "no-cache", **served_headers(served)},
         )
-    response = await provider.complete(canonical)
-    return completion_body(completion_id, created, response)
+    response, served = await dispatcher.complete(canonical)
+    body_out = completion_body(completion_id, created, response)
+    return JSONResponse(body_out, headers=served_headers(served))

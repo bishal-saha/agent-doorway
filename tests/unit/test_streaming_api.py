@@ -5,8 +5,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_doorway.api.streaming import prime, sse
-from agent_doorway.providers.base import ChatRequest, ProviderError, StreamEvent, TextDelta
+from agent_doorway.api.streaming import sse
+from agent_doorway.providers.base import ChatRequest, ProviderError, StreamEvent
 from agent_doorway.providers.mock import MockProvider
 from agent_doorway.providers.router import ProviderRouter
 
@@ -134,36 +134,3 @@ def test_stream_error_mid_stream_emits_error_event(
     openai = records(openai_stream(client, auth_headers).text)
     assert "error" in json.loads(openai[-1][1])
     assert (None, "[DONE]") not in openai  # a cut-off answer must not look complete
-
-
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.mark.anyio
-async def test_prime_closes_source() -> None:
-    closed = False
-
-    async def source() -> AsyncIterator[StreamEvent]:
-        nonlocal closed
-        try:
-            yield TextDelta("a")
-            yield TextDelta("b")
-        finally:
-            closed = True
-
-    primed = await prime(source())
-    assert await anext(primed) == TextDelta("a")
-    await primed.aclose()  # e.g. the client disconnected
-    assert closed
-
-
-@pytest.mark.anyio
-async def test_prime_empty_stream_is_provider_error() -> None:
-    async def empty() -> AsyncIterator[StreamEvent]:
-        return
-        yield  # pragma: no cover
-
-    with pytest.raises(ProviderError):
-        await prime(empty())

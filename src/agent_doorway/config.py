@@ -48,6 +48,15 @@ class Settings(BaseSettings):
     model_routes: dict[str, list[str]] = Field(default_factory=dict)
     upstream_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
 
+    # Reliability (phase 3). Retries are per target in a fallback chain, first try included.
+    retry_max_attempts: int = Field(default=3, ge=1, le=10)
+    retry_base_seconds: float = Field(default=0.2, ge=0, le=10)
+    retry_cap_seconds: float = Field(default=2.0, ge=0, le=60)
+    breaker_failure_threshold: int = Field(default=5, ge=1, le=1000)
+    breaker_window_seconds: float = Field(default=60.0, gt=0, le=3600)
+    breaker_cooldown_seconds: float = Field(default=30.0, gt=0, le=3600)
+    breaker_trial_timeout_seconds: float = Field(default=10.0, gt=0, le=600)
+
     @field_validator("anthropic_api_key", "openai_api_key", "openai_base_url", mode="before")
     @classmethod
     def _empty_means_unset(cls, value: object) -> object:

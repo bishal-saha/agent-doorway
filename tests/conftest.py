@@ -10,6 +10,7 @@ from agent_doorway.auth.principal import Principal
 from agent_doorway.config import Settings
 from agent_doorway.providers.mock import MockProvider
 from agent_doorway.providers.router import ProviderRouter
+from agent_doorway.reliability.breaker import Breaker, BreakerConfig, MemoryBreaker
 
 # A well-formed key that only the fake authenticator below knows about.
 TEST_KEY = "dw_00000000_" + "t" * 43
@@ -51,7 +52,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(_env_file=None)  # type: ignore[call-arg]
+    # retry_base_seconds=0: retries in unit tests happen without real waiting.
+    return Settings(_env_file=None, retry_base_seconds=0)  # type: ignore[call-arg]
 
 
 @pytest.fixture
@@ -68,12 +70,13 @@ def auth_headers() -> dict[str, str]:
 def make_client(settings: Settings) -> Callable[..., TestClient]:
     """Build a test client; pass a router to swap the providers (e.g. one that fails)."""
 
-    def make(router: ProviderRouter | None = None) -> TestClient:
+    def make(router: ProviderRouter | None = None, breaker: Breaker | None = None) -> TestClient:
         app = create_app(
             settings,
             probes=[],  # unit tests never touch real Postgres/Redis
             authenticator=FakeAuthenticator({TEST_KEY: TEST_PRINCIPAL}),
             router=router or ProviderRouter({"mock": MockProvider()}),
+            breaker=breaker or MemoryBreaker(BreakerConfig()),
         )
         return TestClient(app)
 

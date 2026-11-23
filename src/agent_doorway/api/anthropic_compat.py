@@ -7,11 +7,10 @@ unchanged.
 
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
-from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_doorway.api.auth import require_principal
@@ -21,7 +20,7 @@ from agent_doorway.api.errors import (
     from_provider_error,
     refuse_unsupported,
 )
-from agent_doorway.api.streaming import prime, sse
+from agent_doorway.api.streaming import served_headers, sse
 from agent_doorway.auth.principal import Principal
 from agent_doorway.providers.base import (
     ChatRequest,
@@ -32,7 +31,7 @@ from agent_doorway.providers.base import (
     StreamEvent,
     TextDelta,
 )
-from agent_doorway.providers.router import ProviderRouter
+from agent_doorway.reliability.dispatch import Dispatcher
 
 router = APIRouter()
 
@@ -146,19 +145,16 @@ async def messages(
     body: MessagesRequest,
     request: Request,
     principal: Annotated[Principal, Depends(require_principal)],
-) -> dict[str, Any] | StreamingResponse:
+) -> JSONResponse | StreamingResponse:
     canonical = to_canonical(body)
-    providers: ProviderRouter = request.app.state.providers
-    # Phase 3 step 5 tries the whole chain; for now, the first target.
-    target = providers.resolve(canonical.model)[0]
-    provider, canonical = target.provider, replace(canonical, model=target.model)
+    dispatcher: Dispatcher = request.app.state.dispatcher
     message_id = f"msg_{uuid.uuid4().hex}"
     if body.stream:
-        events = await prime(provider.stream(canonical))
+        events, served = await dispatcher.stream(canonical)
         return StreamingResponse(
-            stream_body(events, message_id, canonical.model),
+            stream_body(events, message_id, served.model),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache"},
+            headers={"Cache-Control": "no-cache", **served_headers(served)},
         )
-    response = await provider.complete(canonical)
-    return message_body(message_id, response)
+    response, served = await dispatcher.complete(canonical)
+    return JSONResponse(message_body(message_id, response), headers=served_headers(served))

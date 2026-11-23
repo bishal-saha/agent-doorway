@@ -15,6 +15,8 @@ from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
 from agent_doorway.providers.router import ProviderRouter, build_router
+from agent_doorway.reliability.breaker import Breaker, MemoryBreaker
+from agent_doorway.reliability.dispatch import Dispatcher, breaker_config, retry_policy
 
 
 def create_app(
@@ -22,6 +24,7 @@ def create_app(
     probes: Sequence[Probe] | None = None,
     authenticator: Authenticator | None = None,
     router: ProviderRouter | None = None,
+    breaker: Breaker | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     owned_probes: list[PostgresProbe | RedisProbe] = []
@@ -39,6 +42,8 @@ def create_app(
         # One shared HTTP client (one connection pool) for all upstream providers.
         http_client = httpx2.AsyncClient()
         router = build_router(settings, http_client)
+    if breaker is None:
+        breaker = MemoryBreaker(breaker_config(settings))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -55,6 +60,7 @@ def create_app(
     app.state.probes = list(probes)
     app.state.authenticator = authenticator
     app.state.providers = router
+    app.state.dispatcher = Dispatcher(router, breaker, retry_policy(settings))
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)
