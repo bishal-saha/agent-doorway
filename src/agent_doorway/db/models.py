@@ -112,7 +112,7 @@ class AuditEvent(Base):
     event: Mapped[str] = mapped_column(String(32))
     call_id: Mapped[uuid.UUID | None] = mapped_column()
     team_id: Mapped[uuid.UUID | None] = mapped_column()
-    key_prefix: Mapped[str | None] = mapped_column(String(11))
+    key_prefix: Mapped[str | None] = mapped_column(String(12))
     task_id: Mapped[str | None] = mapped_column(String(128))
     requested_model: Mapped[str | None] = mapped_column(String(200))
     provider: Mapped[str | None] = mapped_column(String(40))

@@ -82,7 +82,7 @@ class AuditLog(Protocol):
 # size, and NUL (which Postgres text can't hold) replaced, before the row is hashed and stored.
 LIMITS = {
     "event": 32,
-    "key_prefix": 11,
+    "key_prefix": 12,  # tenant keys 11, admin keys 12
     "task_id": 128,
     "requested_model": 200,
     "provider": 40,

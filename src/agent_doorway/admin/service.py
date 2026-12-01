@@ -8,14 +8,19 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from agent_doorway.audit.log import AuditEntry, AuditUnavailable, append_in_session
 from agent_doorway.auth.keys import generate_key, hash_key, looks_like_key
 from agent_doorway.auth.principal import Principal
 from agent_doorway.db.models import ApiKey, Base, Team, Tenant
+
+if TYPE_CHECKING:
+    from agent_doorway.admin.admin_keys import AdminPrincipal
 
 SLUG_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{1,38}")
 
@@ -109,8 +114,37 @@ async def create_team(session: AsyncSession, tenant_slug: str, slug: str) -> Tea
     return TeamInfo(id=team.id, tenant_slug=tenant.slug, slug=team.slug)
 
 
+async def list_tenants(session: AsyncSession) -> list[TenantInfo]:
+    rows = await session.scalars(select(Tenant).order_by(Tenant.slug))
+    return [TenantInfo(id=t.id, slug=t.slug, name=t.name) for t in rows]
+
+
+async def list_teams(session: AsyncSession, tenant_slug: str) -> list[TeamInfo]:
+    tenant = await _tenant(session, tenant_slug)
+    rows = await session.scalars(
+        select(Team).where(Team.tenant_id == tenant.id).order_by(Team.slug)
+    )
+    return [TeamInfo(id=t.id, tenant_slug=tenant.slug, slug=t.slug) for t in rows]
+
+
+async def _audit_admin(
+    session: AsyncSession, tenant_id: uuid.UUID, event: str, actor: "AdminPrincipal", detail: str
+) -> None:
+    """An admin change, in the tenant's chain, in the same transaction as the change: if the row
+    can't be written the whole change rolls back (fail closed, ADR 0011)."""
+    entry = AuditEntry(tenant_id=tenant_id, event=event, key_prefix=actor.prefix, detail=detail)
+    try:
+        await append_in_session(session, entry, datetime.now(UTC))
+    except Exception as error:
+        raise AuditUnavailable(type(error).__name__) from error
+
+
 async def create_key(
-    session: AsyncSession, tenant_slug: str, team_slug: str, name: str
+    session: AsyncSession,
+    tenant_slug: str,
+    team_slug: str,
+    name: str,
+    actor: "AdminPrincipal | None" = None,
 ) -> CreatedKey:
     tenant = await _tenant(session, tenant_slug)
     team = await _team(session, tenant, team_slug)
@@ -123,6 +157,9 @@ async def create_key(
         key_hash=new.key_hash,
     )
     await _insert(session, row, "key")  # a prefix collision is astronomically unlikely
+    if actor is not None:
+        detail = f"key {new.prefix} team {team.slug}"
+        await _audit_admin(session, tenant.id, "admin.key_created", actor, detail)
     return CreatedKey(
         id=row.id, prefix=new.prefix, raw=new.raw, tenant_slug=tenant.slug, team_slug=team.slug
     )
@@ -148,13 +185,17 @@ async def list_keys(session: AsyncSession, tenant_slug: str) -> list[KeyInfo]:
     ]
 
 
-async def revoke_key(session: AsyncSession, prefix: str) -> None:
+async def revoke_key(
+    session: AsyncSession, prefix: str, actor: "AdminPrincipal | None" = None
+) -> None:
     key = await session.scalar(select(ApiKey).where(ApiKey.prefix == prefix))
     if key is None:
         raise NotFound(f"key {prefix!r} not found")
     if key.revoked_at is None:
         key.revoked_at = datetime.now(UTC)
         await session.flush()
+        if actor is not None:
+            await _audit_admin(session, key.tenant_id, "admin.key_revoked", actor, f"key {prefix}")
 
 
 class SqlAuthenticator:

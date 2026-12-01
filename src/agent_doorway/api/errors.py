@@ -28,6 +28,7 @@ ErrorKind = Literal[
     "budget",
     "upstream",
     "audit_unavailable",
+    "conflict",
 ]
 
 _TYPES: dict[ErrorKind, str] = {
@@ -39,6 +40,7 @@ _TYPES: dict[ErrorKind, str] = {
     "budget": "budget_exceeded_error",
     "upstream": "api_error",
     "audit_unavailable": "api_error",
+    "conflict": "conflict_error",
 }
 
 

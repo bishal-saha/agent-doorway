@@ -31,7 +31,7 @@ async def test_upgrade_creates_tables(database_url: str) -> None:
         "captured_bodies",
     }
     assert expected <= tables
-    assert version == "0005"
+    assert version == "0006"
 
 
 async def test_upgrade_is_idempotent(database_url: str) -> None:

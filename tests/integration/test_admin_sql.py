@@ -1,5 +1,6 @@
 """Admin keys and the admin service layer against a real Postgres."""
 
+import uuid
 from collections.abc import AsyncIterator
 
 import pytest
@@ -40,3 +41,52 @@ async def test_admin_key_create_authenticate_revoke(
     with pytest.raises(NotFound):
         async with sessions.begin() as session:
             await admin_keys.revoke_admin_key(session, "dwa_ffffffff")
+
+
+async def test_key_created_and_revoked_are_audited(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from agent_doorway.admin import service
+    from agent_doorway.admin.admin_keys import AdminPrincipal
+    from agent_doorway.audit.chain import verify_chain
+    from agent_doorway.audit.log import SqlAuditLog
+
+    actor = AdminPrincipal(uuid.uuid4(), "dwa_0000aaaa", "ops")
+    async with sessions.begin() as session:
+        tenant = await service.create_tenant(session, "acme", "Acme")
+        await service.create_team(session, "acme", "support")
+        key = await service.create_key(session, "acme", "support", "bot", actor=actor)
+    async with sessions.begin() as session:
+        await service.revoke_key(session, key.prefix, actor=actor)
+    rows = [row async for row in SqlAuditLog(sessions).rows(tenant.id)]
+    assert [(r.event, r.key_prefix) for r in rows] == [
+        ("admin.key_created", "dwa_0000aaaa"),
+        ("admin.key_revoked", "dwa_0000aaaa"),
+    ]
+    assert key.prefix in (rows[0].detail or "") and key.raw not in repr(rows)
+    assert verify_chain(rows, now=datetime.now(UTC), grace=timedelta(hours=1)).ok
+
+
+async def test_admin_change_rolled_back_when_audit_fails(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_doorway.admin import service
+    from agent_doorway.admin.admin_keys import AdminPrincipal
+    from agent_doorway.audit.log import AuditUnavailable
+
+    async with sessions.begin() as session:
+        await service.create_tenant(session, "acme", "Acme")
+        await service.create_team(session, "acme", "support")
+
+    async def broken(*_: object, **__: object) -> None:
+        raise ConnectionError("audit store gone")
+
+    monkeypatch.setattr(service, "append_in_session", broken)
+    actor = AdminPrincipal(uuid.uuid4(), "dwa_0000aaaa", "ops")
+    with pytest.raises(AuditUnavailable):
+        async with sessions.begin() as session:
+            await service.create_key(session, "acme", "support", "bot", actor=actor)
+    async with sessions() as session:
+        assert await service.list_keys(session, "acme") == []  # the key was rolled back too
