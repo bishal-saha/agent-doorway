@@ -31,22 +31,34 @@ forgery).
   never arguments or results. Upstream transport failures are reported in the gateway's own
   words. The whole upstream exchange (connect, list, call) runs within the server's timeout.
 - **Idempotency for writes:** a call to a tool not marked read-only that carries
-  `_meta["idempotency-key"]` runs once per tenant, server, tool and key. The result is stored for
-  24 h (Redis, shared by replicas). A concurrent duplicate gets a tool error. A failure forgets
-  the key so a retry really runs. The key is forwarded upstream. Keys only come from the client:
+  `_meta["idempotency-key"]` runs once per tenant, team, server, tool, key and arguments. The
+  result is stored for 24 h (Redis, shared by replicas). A concurrent duplicate gets a tool error.
+  If the tool answered with an error, or egress refused the call so it never left, the key is
+  forgotten and a retry really runs. If the call timed out or failed after it was sent, the write
+  may have happened: the key is marked "outcome unknown" for 24 h and a retry is refused with an
+  explanation, never run a second time. The key is forwarded upstream. Keys only come from the client:
   guessing them from arguments would merge two real, identical refunds. If the store is down, calls
   run without deduplication (fail open, as in ADR 0004).
 - **Egress rules, applied where the socket is opened.** A guarded `httpcore2` network backend
   resolves the host, refuses the connection if *any* answer is forbidden, and dials the address it
   checked, so a second lookup can't return something else (DNS rebinding). TLS still verifies
   against the host name. Redirects are not followed; proxy environment variables are off.
-  Forbidden: every address that is not globally routable, plus multicast, CGNAT
-  (`100.64.0.0/10`, which Python doesn't call private), NAT64 (`64:ff9b::/96` and `64:ff9b:1::/48`,
-  which Python calls global), and IPv4-mapped forms of all of these. The cloud metadata addresses
-  (`169.254.169.254`, `fd00:ec2::254`, in any form) are always forbidden.
-- **Narrow exceptions:** `DOORWAY_EGRESS_ALLOWED_HOSTS` (exact names) and
-  `DOORWAY_EGRESS_ALLOWED_CIDRS` (at most /24 or /64, enforced at startup). The demo stack
-  allowlists only `kestrel-mcp`.
+  Allowed: IPv4 that is globally routable (not multicast, not CGNAT `100.64.0.0/10`, which Python
+  doesn't call private), and IPv6 only in global unicast `2000::/3` minus the tunnelling and
+  documentation prefixes (6to4, Teredo, NAT64, `2001:db8::/32`). That shuts out forms Python calls
+  "global" though they reach internal space (NAT64, the deprecated site-local `fec0::/10`). IPv4
+  carried inside IPv6 (mapped, compatible, SIIT, 6to4, Teredo, NAT64) is unwrapped, and the cloud
+  metadata addresses (`169.254.169.254`, `fd00:ec2::254`) are never allowed in any form.
+- **Narrow exceptions, per tenant:** `DOORWAY_EGRESS_ALLOWED_HOSTS` and
+  `DOORWAY_EGRESS_ALLOWED_CIDRS` are JSON maps from tenant slug (or `"*"`) to host names,
+  `host:port` entries or CIDRs (at most /24 or /64, enforced at startup). Tenants write their own
+  server URLs, so one tenant's exception must not open a host to every tenant: otherwise tenant B
+  could register tenant A's internal server under its own tool policy. The demo stack lets only
+  the two Kestrel tenants reach `kestrel-mcp:8000`.
+- **One guarded client per tenant:** a pooled connection is reused without a new connect, so a
+  pool shared by tenants would skip the next tenant's egress check. Each tenant's pool also has
+  its own limit (20 connections) and a 5-second wait for a free connection, so one tenant's
+  hanging server can't hold every tenant's MCP traffic.
 - **The SDK's DNS-rebinding Host check is off** for this endpoint. It protects unauthenticated
   local servers from web pages. This endpoint refuses requests without a Bearer key, which a page
   can't send to another site without CORS.

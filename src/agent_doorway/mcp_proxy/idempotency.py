@@ -6,7 +6,11 @@ A client that retries a call after a timeout can't know whether the first attemp
 - first call: ``begin`` returns "new" and marks the key pending; the result is stored on success;
 - a repeat after success: ``begin`` returns the stored result, and the upstream is not called;
 - a repeat while the first is still running: "pending", answered with a tool error;
-- a failure (error result, timeout, upstream down) forgets the key, so a retry really runs.
+- the tool answered with an error, or the call never left the gateway (egress refusal): the key
+  is forgotten, so a retry really runs;
+- the call timed out or failed after it was sent: the write may have happened, so the key is
+  marked "unknown" for the full 24 hours and a retry is refused with an explanation, never run
+  a second time.
 
 Keys are only taken from the client: guessing them from arguments would merge two genuine,
 identical refunds into one. Stored results live 24 hours; a pending marker expires after two
@@ -25,14 +29,17 @@ from redis.exceptions import RedisError
 
 log = logging.getLogger(__name__)
 
-Begin = Literal["new", "pending"] | CallToolResult
+Begin = Literal["new", "pending", "unknown"] | CallToolResult
 PENDING = "pending"
+UNKNOWN = "unknown"
 
 
 class IdempotencyStore(Protocol):
     async def begin(self, key: str) -> Begin: ...
 
     async def finish(self, key: str, result: CallToolResult) -> None: ...
+
+    async def mark_unknown(self, key: str) -> None: ...
 
     async def abandon(self, key: str) -> None: ...
 
@@ -49,20 +56,25 @@ class MemoryStore:
         self._clock = clock
         self._ttl = ttl_seconds
         self._pending = pending_seconds
-        self._entries: dict[
-            str, tuple[CallToolResult | None, float]
-        ] = {}  # key -> (result, expiry)
+        # key -> (a stored result, or "pending" / "unknown", expiry)
+        self._entries: dict[str, tuple[CallToolResult | str, float]] = {}
 
     async def begin(self, key: str) -> Begin:
         now = self._clock()
         entry = self._entries.get(key)
         if entry is not None and entry[1] > now:
-            return entry[0] if entry[0] is not None else "pending"
-        self._entries[key] = (None, now + self._pending)
+            state = entry[0]
+            if isinstance(state, CallToolResult):
+                return state
+            return "unknown" if state == UNKNOWN else "pending"
+        self._entries[key] = (PENDING, now + self._pending)
         return "new"
 
     async def finish(self, key: str, result: CallToolResult) -> None:
         self._entries[key] = (result, self._clock() + self._ttl)
+
+    async def mark_unknown(self, key: str) -> None:
+        self._entries[key] = (UNKNOWN, self._clock() + self._ttl)
 
     async def abandon(self, key: str) -> None:
         self._entries.pop(key, None)
@@ -98,10 +110,17 @@ class RedisStore:
                 else "pending"
             )
         text = value.decode() if isinstance(value, bytes) else str(value)
-        return "pending" if text == PENDING else CallToolResult.model_validate_json(text)
+        if text == PENDING:
+            return "pending"
+        if text == UNKNOWN:
+            return "unknown"
+        return CallToolResult.model_validate_json(text)
 
     async def finish(self, key: str, result: CallToolResult) -> None:
         await self._redis.set(self._key(key), result.model_dump_json(), ex=self._ttl)
+
+    async def mark_unknown(self, key: str) -> None:
+        await self._redis.set(self._key(key), UNKNOWN, ex=self._ttl)
 
     async def abandon(self, key: str) -> None:
         await self._redis.delete(self._key(key))
@@ -137,6 +156,12 @@ class FailOpenStore:
     async def finish(self, key: str, result: CallToolResult) -> None:
         try:
             await self._inner.finish(key, result)
+        except (RedisError, OSError) as error:
+            self._warn(error)
+
+    async def mark_unknown(self, key: str) -> None:
+        try:
+            await self._inner.mark_unknown(key)
         except (RedisError, OSError) as error:
             self._warn(error)
 

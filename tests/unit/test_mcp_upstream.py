@@ -23,3 +23,9 @@ def test_timeout_and_other_failures() -> None:
     assert classify(ExceptionGroup("g", [TimeoutError()])).kind == "timeout"
     assert classify(RuntimeError("boom")).kind == "failed"
     assert classify(httpx2.ConnectError("refused")).kind == "failed"
+
+
+def test_httpx_timeouts_are_timeouts() -> None:
+    # httpx2's timeouts (read, pool) are not TimeoutError subclasses.
+    assert classify(httpx2.ReadTimeout("slow")).kind == "timeout"
+    assert classify(httpx2.PoolTimeout("no free connection")).kind == "timeout"

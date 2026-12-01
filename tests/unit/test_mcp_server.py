@@ -14,7 +14,7 @@ from mcp import Client
 from agent_doorway.auth.principal import Principal
 from agent_doorway.mcp_proxy.context import ProxyContext, current_proxy
 from agent_doorway.mcp_proxy.server import build_server
-from agent_doorway.policy.model import McpServer, Policy, parse_policy
+from agent_doorway.policy.model import Policy, parse_policy
 from mcp_fixtures import UPSTREAM_URL, Counters, UpstreamFactory, factory_for, serving
 
 pytestmark = pytest.mark.anyio
@@ -144,8 +144,8 @@ async def test_server_config_comes_from_context_not_arguments() -> None:
     )
     seen: list[str] = []
 
-    def record(server: McpServer) -> Any:
-        seen.append(server.url)
+    def record(proxy: ProxyContext) -> Any:
+        seen.append(proxy.server.url)
         raise RuntimeError("not connecting in this test")
 
     async with proxy(record, other) as client:

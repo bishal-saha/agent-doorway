@@ -177,3 +177,28 @@ async def test_hanging_upstream_does_not_block_other_requests(make_client: MakeC
             group.start_soon(quick)
     assert timings["quick"] < 0.9  # answered while the slow call was still waiting
     assert timings["slow_error"] == 1.0  # and the slow one ended at its 1 s timeout
+
+
+async def test_allowlist_for_one_tenant_does_not_open_it_for_another(
+    make_client: MakeClient,
+) -> None:
+    # The same internal URL in two tenants' policies; only acme's has the operator's exception.
+    server = "mcp_servers:\n  local:\n    url: http://127.0.0.1:9/mcp\n    timeout_seconds: 2\n"
+    policies = {
+        "acme": 'teams:\n  support:\n    tools: ["local.*"]\n' + server,
+        "globex": 'teams:\n  ops:\n    tools: ["local.*"]\n' + server,
+    }
+    app = make_client(
+        keys=KEYS, policies=policies, egress_allowed_cidrs={"acme": ["127.0.0.0/24"]}
+    ).app
+    assert isinstance(app, FastAPI)
+    async with gateway(app) as http:
+        async with mcp_client(http, "local", ACME_KEY) as client:
+            acme = await client.call_tool("anything", {})
+        async with mcp_client(http, "local", GLOBEX_KEY) as client:
+            globex = await client.call_tool("anything", {})
+    # acme may connect (nothing listens on port 9, so the server just fails); globex may not.
+    assert acme.content[0].text == "Server 'local' failed."  # type: ignore[union-attr]
+    assert globex.content[0].text == (  # type: ignore[union-attr]
+        "Server 'local' is not reachable under the gateway's egress policy."
+    )

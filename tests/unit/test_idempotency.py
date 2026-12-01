@@ -134,6 +134,9 @@ class DownStore:
     async def abandon(self, key: str) -> None:
         raise RedisConnectionError("redis is down")
 
+    async def mark_unknown(self, key: str) -> None:
+        raise RedisConnectionError("redis is down")
+
 
 async def test_store_down_fails_open(caplog: pytest.LogCaptureFixture) -> None:
     counters = Counters()
@@ -143,3 +146,68 @@ async def test_store_down_fails_open(caplog: pytest.LogCaptureFixture) -> None:
     assert not first.is_error and not again.is_error
     assert counters.issued == 2  # no dedupe without a store, but no outage either
     assert "idempotency store unavailable" in caplog.text
+
+
+async def test_timeout_marks_outcome_unknown_and_retry_is_refused() -> None:
+    # The write may have happened: a retry must not run it again.
+    policy = parse_policy(
+        'teams:\n  support:\n    tools: ["orders.*"]\n'
+        f"mcp_servers:\n  orders:\n    url: {UPSTREAM_URL}\n    timeout_seconds: 0.3\n",
+        "acme.yaml",
+    )
+    counters = Counters()
+    store = MemoryStore()
+    token = current_proxy.set(
+        ProxyContext(PRINCIPAL, policy, "orders", policy.mcp_servers["orders"])
+    )
+    try:
+        async with serving(counters) as http, Client(build_server(factory_for(http), store)) as c:
+            args = {"amount": 5, "seconds": 0.8}
+            first = await c.call_tool("slow_issue", args, meta=key("refund-ko-6"))
+            retry = await c.call_tool("slow_issue", args, meta=key("refund-ko-6"))
+            await anyio.sleep(1.0)  # give any write still running upstream time to finish
+    finally:
+        current_proxy.reset(token)
+    assert first.is_error and "did not answer" in first.content[0].text
+    assert retry.is_error
+    assert retry.content[0].text == (
+        "The outcome of an earlier call with this idempotency key is unknown (it timed out or "
+        "failed after it was sent). Check before retrying with a new key."
+    )
+    # Never twice. (In-process, the gateway's timeout also cancels the upstream's write, so it is
+    # 0 here; a real remote server may finish it, making 1. The retry never adds another.)
+    assert counters.issued <= 1
+
+
+async def test_key_scoped_to_team_and_arguments() -> None:
+    counters = Counters()
+    store = MemoryStore()
+    async with proxied(counters, store) as client:
+        await client.call_tool("issue", {"amount": 5}, meta=key("order-123"))
+        different_args = await client.call_tool("issue", {"amount": 7}, meta=key("order-123"))
+    other_team = Principal(uuid.uuid4(), "acme", uuid.uuid4(), "finance", uuid.uuid4(), "dw_2")
+    policy = parse_policy(
+        'teams:\n  finance:\n    tools: ["orders.*"]\n'
+        f"mcp_servers:\n  orders:\n    url: {UPSTREAM_URL}\n",
+        "acme.yaml",
+    )
+    token = current_proxy.set(
+        ProxyContext(other_team, policy, "orders", policy.mcp_servers["orders"])
+    )
+    try:
+        async with serving(counters) as http, Client(build_server(factory_for(http), store)) as c:
+            other = await c.call_tool("issue", {"amount": 5}, meta=key("order-123"))
+    finally:
+        current_proxy.reset(token)
+    # Neither replays the first team's stored result: each really ran.
+    assert counters.issued == 3
+    assert '"amount":7.0' in different_args.content[0].text.replace(" ", "")
+    assert not other.is_error
+
+
+def test_store_key_has_no_separator_collisions() -> None:
+    from agent_doorway.mcp_proxy.server import _store_key
+
+    proxy = ProxyContext(PRINCIPAL, POLICY, "orders", POLICY.mcp_servers["orders"])
+    assert _store_key(proxy, "a|b", "c", {}) != _store_key(proxy, "a", "b|c", {})
+    assert _store_key(proxy, "t", "k", {"x": 1}) != _store_key(proxy, "t", "k", {"x": 2})

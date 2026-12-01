@@ -20,6 +20,7 @@ import httpx2
 from anyio import getaddrinfo
 from httpcore2._backends.anyio import AnyIOBackend
 
+from agent_doorway.config import Settings
 from agent_doorway.egress.policy import EgressBlocked, EgressPolicy, check_address
 
 
@@ -46,7 +47,7 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
         if not addresses:
             raise httpcore2.ConnectError(f"could not resolve {host!r}")
         for address in addresses:
-            if (rule := check_address(host, address, self._policy)) is not None:
+            if (rule := check_address(host, address, self._policy, port)) is not None:
                 raise EgressBlocked(host, rule)
         return await self._inner.connect_tcp(
             str(addresses[0]),
@@ -69,21 +70,59 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
 
 
 class _GuardedTransport(httpx2.AsyncHTTPTransport):
-    def __init__(self, policy: EgressPolicy) -> None:
+    def __init__(self, policy: EgressPolicy, max_connections: int) -> None:
         super().__init__()
         # httpx2 has no network-backend parameter, so the pool is rebuilt with one. The pool is a
         # private attribute: test_transport_uses_guarded_backend pins this if httpx2 changes.
         self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=httpx2.create_ssl_context(),
+            max_connections=max_connections,
+            max_keepalive_connections=max(1, max_connections // 2),
+            keepalive_expiry=5.0,
             network_backend=GuardedBackend(policy),
         )
 
 
-def guarded_transport(policy: EgressPolicy) -> httpx2.AsyncHTTPTransport:
-    return _GuardedTransport(policy)
+def guarded_transport(policy: EgressPolicy, max_connections: int = 20) -> httpx2.AsyncHTTPTransport:
+    return _GuardedTransport(policy, max_connections)
 
 
-def guarded_client(policy: EgressPolicy, timeout: float) -> httpx2.AsyncClient:
+def guarded_client(
+    policy: EgressPolicy,
+    timeout: float,
+    max_connections: int = 20,
+    pool_timeout: float = 5.0,
+) -> httpx2.AsyncClient:
+    """One per tenant: a tenant's hanging upstream can use up only its own connections, and a
+    request waiting for one gives up after ``pool_timeout`` instead of waiting for ever."""
     return httpx2.AsyncClient(
-        transport=guarded_transport(policy), follow_redirects=False, timeout=timeout
+        transport=guarded_transport(policy, max_connections),
+        follow_redirects=False,
+        timeout=httpx2.Timeout(timeout, pool=pool_timeout),
     )
+
+
+class TenantClients:
+    """One guarded client per tenant, made on first use and closed together at shutdown.
+
+    Separate clients matter twice: a pooled connection is reused without a new connect (so a pool
+    shared by tenants would skip the second tenant's egress check), and each tenant's pool limits
+    bound only its own traffic.
+    """
+
+    def __init__(self, settings: Settings, timeout: float) -> None:
+        self._settings = settings
+        self._timeout = timeout
+        self._clients: dict[str, httpx2.AsyncClient] = {}
+
+    def get(self, tenant_slug: str) -> httpx2.AsyncClient:
+        client = self._clients.get(tenant_slug)
+        if client is None:
+            policy = EgressPolicy.for_tenant(self._settings, tenant_slug)
+            client = self._clients[tenant_slug] = guarded_client(policy, self._timeout)
+        return client
+
+    async def aclose(self) -> None:
+        for client in self._clients.values():
+            await client.aclose()
+        self._clients.clear()

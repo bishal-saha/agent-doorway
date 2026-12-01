@@ -8,13 +8,12 @@ import httpcore2
 import httpx2
 import pytest
 
-from agent_doorway.config import Settings
 from agent_doorway.egress import transport as guarded
 from agent_doorway.egress.policy import EgressBlocked, EgressPolicy
 from agent_doorway.egress.transport import GuardedBackend, guarded_client, guarded_transport
 
 pytestmark = pytest.mark.anyio
-POLICY = EgressPolicy.from_settings(Settings(_env_file=None))  # type: ignore[call-arg]
+POLICY = EgressPolicy()
 
 
 @pytest.fixture
@@ -133,3 +132,77 @@ async def test_blocked_connection_surfaces_as_egress_error_through_httpx(
         await client.get("http://localhost-alias.example:8080/mcp")
     assert "egress" in str(info.value)
     await client.aclose()
+
+
+async def test_one_tenant_filling_its_pool_does_not_block_another() -> None:
+    """Each tenant has its own client and pool: a hanging upstream only uses up its own tenant's
+    connections, and waiting for one is bounded by the pool timeout."""
+    import time
+
+    from agent_doorway.config import Settings as S
+
+    async def hang(stream: Any) -> None:
+        await anyio.sleep(30)
+
+    async def answer(stream: Any) -> None:
+        await stream.receive()
+        await stream.send(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+
+    settings = S(  # type: ignore[call-arg]
+        _env_file=None, egress_allowed_cidrs={"*": ["127.0.0.0/24"]}
+    )
+    async with (
+        await anyio.create_tcp_listener(local_host="127.0.0.1") as hanging,
+        await anyio.create_tcp_listener(local_host="127.0.0.1") as healthy,
+        anyio.create_task_group() as servers,
+    ):
+        servers.start_soon(hanging.serve, hang)
+        servers.start_soon(healthy.serve, answer)
+        hang_port = hanging.extra(anyio.abc.SocketAttribute.local_port)  # noqa: S610  # anyio, not Django
+        ok_port = healthy.extra(anyio.abc.SocketAttribute.local_port)  # noqa: S610  # anyio, not Django
+        tenant_a = guarded_client(
+            EgressPolicy.for_tenant(settings, "a"), timeout=3.0, max_connections=2, pool_timeout=0.5
+        )
+        tenant_b = guarded_client(
+            EgressPolicy.for_tenant(settings, "b"), timeout=3.0, max_connections=2, pool_timeout=0.5
+        )
+        outcomes: list[str] = []
+
+        async def stuck() -> None:
+            try:
+                await tenant_a.get(f"http://127.0.0.1:{hang_port}/")
+            except httpx2.PoolTimeout:
+                outcomes.append("pool timeout")
+            except httpx2.TimeoutException:
+                outcomes.append("read timeout")
+
+        async with anyio.create_task_group() as clients:
+            for _ in range(3):
+                clients.start_soon(stuck)
+            await anyio.sleep(0.2)
+            started = time.perf_counter()
+            response = await tenant_b.get(f"http://127.0.0.1:{ok_port}/")
+            elapsed = time.perf_counter() - started
+        assert response.status_code == 200
+        assert elapsed < 0.5  # served at once, while tenant a's pool was full
+        assert (
+            "pool timeout" in outcomes
+        )  # the third of tenant a's calls waited 0.5 s, not for ever
+        await tenant_a.aclose()
+        await tenant_b.aclose()
+        servers.cancel_scope.cancel()
+
+
+async def test_tenant_clients_are_separate_and_cached() -> None:
+    from agent_doorway.config import Settings as S
+    from agent_doorway.egress.transport import TenantClients
+
+    settings = S(_env_file=None, egress_allowed_hosts={"kestrel": ["kestrel-mcp"]})  # type: ignore[call-arg]
+    clients = TenantClients(settings, timeout=5.0)
+    kestrel, again, globex = clients.get("kestrel"), clients.get("kestrel"), clients.get("globex")
+    assert kestrel is again and kestrel is not globex
+    backend = lambda client: client._transport._pool._network_backend  # noqa: E731
+    assert backend(kestrel)._policy.allows_host("kestrel-mcp", 8000)
+    assert not backend(globex)._policy.allows_host("kestrel-mcp", 8000)
+    await clients.aclose()
+    assert kestrel.is_closed and globex.is_closed

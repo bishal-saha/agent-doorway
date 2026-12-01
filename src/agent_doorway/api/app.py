@@ -16,9 +16,9 @@ from agent_doorway.api.errors import install_error_handlers
 from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
-from agent_doorway.egress.policy import EgressPolicy
-from agent_doorway.egress.transport import guarded_client
+from agent_doorway.egress.transport import TenantClients
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
+from agent_doorway.mcp_proxy.context import ProxyContext
 from agent_doorway.mcp_proxy.endpoint import McpEndpoint
 from agent_doorway.mcp_proxy.idempotency import (
     FailOpenStore,
@@ -28,7 +28,6 @@ from agent_doorway.mcp_proxy.idempotency import (
 )
 from agent_doorway.mcp_proxy.server import UpstreamFactory, build_server
 from agent_doorway.mcp_proxy.upstream import Upstream, open_upstream
-from agent_doorway.policy.model import McpServer
 from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter, build_router
 from agent_doorway.reliability.breaker import Breaker, RedisBreaker
@@ -82,15 +81,15 @@ def create_app(
         if limiter is None:
             limiter = FailOpenLimiter(RedisLimiter(redis))
 
-    mcp_http = None
+    tenant_clients = None
     if upstreams is None:
-        # Upstream MCP servers are reached only through the egress-guarded client (ADR 0007).
-        # Each server's own timeout bounds a call; this one is just a ceiling.
-        mcp_http = guarded_client(EgressPolicy.from_settings(settings), timeout=60.0)
-        guarded = mcp_http
+        # Upstream MCP servers are reached only through egress-guarded clients, one per tenant
+        # (ADR 0007). Each server's own timeout bounds a call; this one is just a ceiling.
+        tenant_clients = TenantClients(settings, timeout=60.0)
+        clients = tenant_clients
 
-        def upstreams(server: McpServer) -> AbstractAsyncContextManager[Upstream]:
-            return open_upstream(server, guarded)
+        def upstreams(proxy: ProxyContext) -> AbstractAsyncContextManager[Upstream]:
+            return open_upstream(proxy.server, clients.get(proxy.principal.tenant_slug))
 
     if idempotency is None:
         # Shared through Redis when the gateway has it (every replica sees every key).
@@ -116,8 +115,8 @@ def create_app(
             await http_client.aclose()
         if redis is not None:
             await redis.aclose()
-        if mcp_http is not None:
-            await mcp_http.aclose()
+        if tenant_clients is not None:
+            await tenant_clients.aclose()
 
     app = FastAPI(title="Agent Doorway", version=__version__, lifespan=lifespan)
     app.state.settings = settings

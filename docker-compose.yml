@@ -50,8 +50,9 @@ services:
       DOORWAY_OPENAI_BASE_URL: ${DOORWAY_OPENAI_BASE_URL:-}
       DOORWAY_MODEL_ROUTES: ${DOORWAY_MODEL_ROUTES:-{}}
       # The demo MCP servers live on the Compose network, an internal address the egress policy
-      # refuses by default: this names the one host that may be reached (ADR 0007).
-      DOORWAY_EGRESS_ALLOWED_HOSTS: '["kestrel-mcp"]'
+      # refuses by default. Exceptions are per tenant and port: only the two Kestrel demo tenants
+      # may reach kestrel-mcp:8000 (ADR 0007).
+      DOORWAY_EGRESS_ALLOWED_HOSTS: '{"kestrel": ["kestrel-mcp:8000"], "kestrel-strict": ["kestrel-mcp:8000"]}'
       # Tenant policies are baked into the image (see Dockerfile). To change one while running:
       #   docker compose cp policies/kestrel.yaml gateway:/etc/doorway/policies/kestrel.yaml
       # A bind mount (./policies) would also work, but not on Docker Desktop for folders outside

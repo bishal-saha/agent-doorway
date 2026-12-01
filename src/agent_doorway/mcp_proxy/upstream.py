@@ -38,7 +38,7 @@ def classify(exc: BaseException) -> UpstreamError:
         seen.add(id(current))
         if isinstance(current, EgressBlocked):
             return UpstreamError("egress", current.rule)
-        if isinstance(current, TimeoutError):
+        if isinstance(current, TimeoutError | httpx2.TimeoutException):
             return UpstreamError("timeout")
         if isinstance(current, BaseExceptionGroup):
             stack.extend(current.exceptions)

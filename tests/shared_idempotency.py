@@ -36,7 +36,15 @@ async def keys_are_independent(make: Make) -> None:
     assert await store.begin("b") == "new"
 
 
+async def unknown_outcome_is_reported(make: Make) -> None:
+    store = await make()
+    assert await store.begin("k4") == "new"
+    await store.mark_unknown("k4")
+    assert await store.begin("k4") == "unknown"
+
+
 ALL = [
+    unknown_outcome_is_reported,
     first_call_is_new_then_pending,
     finished_result_is_replayed,
     abandoned_key_can_run_again,

@@ -13,8 +13,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
 from pydantic import Field
 
+from agent_doorway.mcp_proxy.context import ProxyContext
 from agent_doorway.mcp_proxy.upstream import Upstream, open_upstream
-from agent_doorway.policy.model import McpServer
 
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True)
@@ -84,11 +84,11 @@ async def serving(counters: Counters) -> AsyncIterator[httpx2.AsyncClient]:
             yield client
 
 
-UpstreamFactory = Callable[[McpServer], AbstractAsyncContextManager[Upstream]]
+UpstreamFactory = Callable[[ProxyContext], AbstractAsyncContextManager[Upstream]]
 
 
 def factory_for(http_client: httpx2.AsyncClient) -> UpstreamFactory:
-    def make(server: McpServer) -> AbstractAsyncContextManager[Upstream]:
-        return open_upstream(server, http_client)
+    def make(proxy: ProxyContext) -> AbstractAsyncContextManager[Upstream]:
+        return open_upstream(proxy.server, http_client)
 
     return make

@@ -4,6 +4,7 @@ Provider keys also accept their usual names (ANTHROPIC_API_KEY, OPENAI_API_KEY),
 already in the environment needs no renaming.
 """
 
+import re
 from functools import lru_cache
 from ipaddress import ip_network
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+TENANT_KEY = re.compile(r"[a-z0-9][a-z0-9-]{1,38}")  # the tenant slug rule (admin/service.py)
 
 
 class Settings(BaseSettings):
@@ -69,10 +72,11 @@ class Settings(BaseSettings):
     policy_reload_seconds: float = Field(default=2.0, gt=0, le=300)
 
     # Egress (phase 5b): upstream MCP servers come from tenant policies, so the gateway refuses to
-    # connect to internal and cloud-metadata addresses. These narrow, explicit exceptions let it
-    # reach named internal services, e.g. ["kestrel-mcp"] in the demo Compose stack.
-    egress_allowed_hosts: list[str] = Field(default_factory=list)
-    egress_allowed_cidrs: list[str] = Field(default_factory=list)
+    # connect to internal and cloud-metadata addresses. Narrow, explicit exceptions, per tenant
+    # slug ("*" = every tenant): host names (optionally "host:port") and CIDRs, as JSON, e.g.
+    # DOORWAY_EGRESS_ALLOWED_HOSTS='{"kestrel": ["kestrel-mcp:8000"]}'.
+    egress_allowed_hosts: dict[str, list[str]] = Field(default_factory=dict)
+    egress_allowed_cidrs: dict[str, list[str]] = Field(default_factory=dict)
 
     @field_validator(
         "anthropic_api_key", "openai_api_key", "openai_base_url", "policy_dir", mode="before"
@@ -82,15 +86,24 @@ class Settings(BaseSettings):
         # "ANTHROPIC_API_KEY=" in a .env file means "not set", not "a key that is empty".
         return None if value == "" else value
 
+    @field_validator("egress_allowed_hosts", "egress_allowed_cidrs")
+    @classmethod
+    def _tenant_keys(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        for tenant in value:
+            if tenant != "*" and not TENANT_KEY.fullmatch(tenant):
+                raise ValueError("keys must be tenant slugs or '*'")
+        return value
+
     @field_validator("egress_allowed_cidrs")
     @classmethod
-    def _narrow_cidrs(cls, values: list[str]) -> list[str]:
-        for value in values:
-            network = ip_network(value, strict=False)  # ValueError -> a clear startup error
-            widest = 24 if network.version == 4 else 64
-            if network.prefixlen < widest:
-                raise ValueError(f"egress_allowed_cidrs entries must be /{widest} or narrower")
-        return values
+    def _narrow_cidrs(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        for cidrs in value.values():
+            for cidr in cidrs:
+                network = ip_network(cidr, strict=False)  # ValueError -> a clear startup error
+                widest = 24 if network.version == 4 else 64
+                if network.prefixlen < widest:
+                    raise ValueError(f"egress_allowed_cidrs entries must be /{widest} or narrower")
+        return value
 
     @field_validator("database_url")
     @classmethod
