@@ -27,6 +27,7 @@ ErrorKind = Literal[
     "rate_limit",
     "budget",
     "upstream",
+    "audit_unavailable",
 ]
 
 _TYPES: dict[ErrorKind, str] = {
@@ -37,6 +38,7 @@ _TYPES: dict[ErrorKind, str] = {
     "rate_limit": "rate_limit_error",
     "budget": "budget_exceeded_error",
     "upstream": "api_error",
+    "audit_unavailable": "api_error",
 }
 
 
@@ -104,25 +106,34 @@ def _render(request: Request, error: GatewayError) -> JSONResponse:
     )
 
 
+async def _audited(request: Request, error: GatewayError) -> JSONResponse:
+    """Render the error, then audit it: it ends the open call, or records a refusal (ADR 0009)."""
+    from agent_doorway.api.audit import audit_error  # audit imports this module
+
+    response = _render(request, error)
+    await audit_error(request, error, bytes(response.body))
+    return response
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(GatewayError)
     async def gateway_error(request: Request, exc: GatewayError) -> Response:
-        return _render(request, exc)
+        return await _audited(request, exc)
 
     @app.exception_handler(UnknownModel)
     async def unknown_model(request: Request, exc: UnknownModel) -> Response:
-        return _render(request, GatewayError(404, "not_found", str(exc)))
+        return await _audited(request, GatewayError(404, "not_found", str(exc)))
 
     @app.exception_handler(ProviderError)
     async def provider_error(request: Request, exc: ProviderError) -> Response:
-        return _render(request, from_provider_error(exc))
+        return await _audited(request, from_provider_error(exc))
 
     @app.exception_handler(AllTargetsFailed)
     async def all_targets_failed(request: Request, exc: AllTargetsFailed) -> Response:
         if exc.last is None:
             message = f"All providers for model {exc.model!r} are temporarily unavailable."
-            return _render(request, GatewayError(503, "upstream", message))
-        return _render(request, from_provider_error(exc.last))
+            return await _audited(request, GatewayError(503, "upstream", message))
+        return await _audited(request, from_provider_error(exc.last))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> Response:

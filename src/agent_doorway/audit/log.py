@@ -25,6 +25,7 @@ from agent_doorway.audit.chain import GENESIS, AuditRow, row_hash
 from agent_doorway.db.models import AuditEvent, AuditHead
 
 APPEND_SECONDS = 2.0
+AUDIT_DOWN = "The audit log can't be written right now, so the call was not made. Try again later."
 
 
 @dataclass(frozen=True)

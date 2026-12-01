@@ -13,6 +13,7 @@ from agent_doorway import __version__
 from agent_doorway.admin.service import SqlAuthenticator
 from agent_doorway.api import anthropic_compat, health, openai_compat
 from agent_doorway.api.errors import install_error_handlers
+from agent_doorway.audit.log import AuditLog, SqlAuditLog
 from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
@@ -59,6 +60,7 @@ def create_app(
     usage_recorder: UsageRecorder | None = None,
     prices: PriceTable | None = None,
     spend: SpendTracker | None = None,
+    audit: AuditLog | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if policy_store is None:
@@ -72,7 +74,7 @@ def create_app(
         probes = owned_probes
     engine = None
     sessions = None
-    if authenticator is None or usage_recorder is None or spend is None:
+    if authenticator is None or usage_recorder is None or spend is None or audit is None:
         # create_async_engine connects lazily, so building it here touches no network.
         engine = make_engine(settings.database_url)
         sessions = make_sessionmaker(engine)
@@ -81,6 +83,9 @@ def create_app(
         if usage_recorder is None:
             # Recording never fails a call: a write error is a warning (ADR 0008).
             usage_recorder = FailOpenRecorder(SqlUsageRecorder(sessions))
+        if audit is None:
+            # Not fail-open: a call whose start row can't be written is refused (ADR 0009).
+            audit = SqlAuditLog(sessions)
     # Loaded once at startup: a broken price file stops the gateway rather than a request.
     prices = prices or load_prices(settings.prices_file)
     http_client = None
@@ -121,7 +126,7 @@ def create_app(
 
     # Stateless, plain-JSON MCP: no sessions to keep, each request stands alone.
     mcp_manager = StreamableHTTPSessionManager(
-        build_server(upstreams, idempotency),
+        build_server(upstreams, idempotency, audit),
         stateless=True,
         json_response=True,
         security_settings=None,
@@ -154,6 +159,7 @@ def create_app(
     app.state.usage = usage_recorder
     app.state.prices = prices
     app.state.spend = spend
+    app.state.audit = audit
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)

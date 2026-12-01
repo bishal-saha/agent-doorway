@@ -14,6 +14,7 @@ from collections.abc import AsyncGenerator
 
 from fastapi import Request
 
+from agent_doorway.api.audit import note_block
 from agent_doorway.api.errors import GatewayError
 from agent_doorway.auth.principal import Principal
 from agent_doorway.policy.decide import Decision
@@ -56,6 +57,7 @@ def _check(request: Request, principal: Principal, sent: ChatRequest, call: Tool
         rule,
         decision.message,
     )
+    note_block(request, rule)
     message = f"Blocked by policy: rule {rule}."
     raise GatewayError(502, "upstream", message, headers={"X-Doorway-Rules": rule})
 

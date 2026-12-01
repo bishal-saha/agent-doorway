@@ -6,14 +6,22 @@ upstream → arguments match the tool's schema (time-boxed, fail closed) → for
 server's timeout. A refusal is a tool-level error (``is_error``) so the agent's model can read it
 and adapt; upstream transport errors are reported in the gateway's words, never the upstream's.
 Log lines carry names and rule ids, never arguments or results.
+
+With an audit log, a call that passes the team check writes ``tool.start`` before anything else
+(fail closed: if it can't be written, the call is refused) and ``tool.end`` when it finishes,
+holding the outcome's rule; a tool the team may not use writes ``tool.refused``. Rows hold sha256
+hashes of the call (``{name, arguments}``) and of the result content, never the values (ADR 0009).
 """
 
 import hashlib
 import json
 import logging
 import re
+import time
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
+from contextvars import ContextVar
 from typing import Any
 
 import anyio
@@ -26,6 +34,13 @@ from mcp_types import (
     TextContent,
 )
 
+from agent_doorway.audit.log import (
+    AUDIT_DOWN,
+    AuditEntry,
+    AuditLog,
+    AuditUnavailable,
+    append_bounded,
+)
 from agent_doorway.mcp_proxy.context import ProxyContext, current_proxy
 from agent_doorway.mcp_proxy.idempotency import IdempotencyStore
 from agent_doorway.mcp_proxy.upstream import Upstream, UpstreamError, classify
@@ -44,8 +59,15 @@ def refusal(text: str) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
+# The decisions taken during one tool call, read by its audit end row.
+_outcomes: ContextVar[list[tuple[str, str]] | None] = ContextVar("mcp_outcomes", default=None)
+
+
 def _log(proxy: ProxyContext, tool: str, action: str, rule: str = "-") -> None:
     p = proxy.principal
+    outcomes = _outcomes.get()
+    if outcomes is not None:
+        outcomes.append((action, rule))
     log.info(
         "mcp tenant=%s team=%s server=%s tool=%s action=%s rule=%s",
         p.tenant_slug,
@@ -86,8 +108,40 @@ async def _settle(action: Awaitable[None]) -> None:
         await action
 
 
-def build_server(upstreams: UpstreamFactory, store: IdempotencyStore | None = None) -> Server:
-    """``store`` deduplicates write calls that carry an idempotency key; None turns that off."""
+def _canonical_sha(value: Any) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _entry(proxy: ProxyContext, event: str, tool: str, **fields: Any) -> AuditEntry:
+    p = proxy.principal
+    return AuditEntry(
+        tenant_id=p.tenant_id,
+        event=event,
+        team_id=p.team_id,
+        key_prefix=p.key_prefix,
+        tool=tool,
+        server=proxy.server_name,
+        **fields,
+    )
+
+
+async def _audit_quietly(audit: AuditLog, entry: AuditEntry) -> None:
+    """End and refusal rows: shielded, bounded, and never failing the call (logged instead)."""
+    with anyio.CancelScope(shield=True):
+        try:
+            await append_bounded(audit, entry)
+        except AuditUnavailable as error:
+            log.error("audit row not saved: event=%s (%s)", entry.event, error)
+
+
+def build_server(
+    upstreams: UpstreamFactory,
+    store: IdempotencyStore | None = None,
+    audit: AuditLog | None = None,
+) -> Server:
+    """``store`` deduplicates write calls that carry an idempotency key; None turns that off.
+    ``audit`` records every call (None: no audit rows, for tests of other behaviour)."""
 
     async def list_tools(
         ctx: ServerRequestContext, params: PaginatedRequestParams | None
@@ -115,12 +169,60 @@ def build_server(upstreams: UpstreamFactory, store: IdempotencyStore | None = No
         p = proxy.principal
         name, arguments = params.name, dict(params.arguments or {})
         qualified = f"{proxy.server_name}.{name}"
+        prompt = _canonical_sha({"name": name, "arguments": arguments})
         decision = tool_allowed(proxy.policy, p.tenant_slug, p.team_slug, proxy.server_name, name)
         if not decision.allowed:
-            _log(proxy, name, "block", decision.rule or "tools")
+            rule = decision.rule or "tools"
+            _log(proxy, name, "block", rule)
+            if audit is not None:
+                refused = _entry(
+                    proxy, "tool.refused", name, action="block", rules=(rule,), prompt_sha256=prompt
+                )
+                await _audit_quietly(audit, refused)
             return refusal(
                 f"Tool {qualified!r} is not allowed for team {p.tenant_slug}/{p.team_slug}."
             )
+        if audit is None:
+            return await forward(proxy, name, arguments, params)
+        call_id, started = uuid.uuid4(), time.monotonic()
+        try:
+            await append_bounded(
+                audit,
+                _entry(proxy, "tool.start", name, call_id=call_id, prompt_sha256=prompt),
+            )
+        except AuditUnavailable as error:
+            log.error("audit start not saved, tool call refused (%s)", error)
+            return refusal(AUDIT_DOWN)
+        outcomes: list[tuple[str, str]] = []
+        token = _outcomes.set(outcomes)
+        result: CallToolResult | None = None
+        try:
+            result = await forward(proxy, name, arguments, params)
+            return result
+        finally:
+            _outcomes.reset(token)
+            action, rule = outcomes[-1] if outcomes else ("error", "-")
+            content = [part.model_dump(mode="json") for part in result.content] if result else None
+            end = _entry(
+                proxy,
+                "tool.end",
+                name,
+                call_id=call_id,
+                action="block" if action == "block" else "allow",
+                rules=() if rule == "-" else (rule,),
+                latency_ms=int((time.monotonic() - started) * 1000),
+                prompt_sha256=prompt,
+                response_sha256=_canonical_sha(content) if content is not None else None,
+            )
+            await _audit_quietly(audit, end)
+
+    async def forward(
+        proxy: ProxyContext,
+        name: str,
+        arguments: dict[str, Any],
+        params: CallToolRequestParams,
+    ) -> CallToolResult:
+        qualified = f"{proxy.server_name}.{name}"
         key: str | None = None
         if params.meta and "idempotency-key" in params.meta:
             raw = params.meta["idempotency-key"]  # type: ignore[typeddict-item]

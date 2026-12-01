@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 import anyio
 from fastapi import Request
 
+from agent_doorway.api.audit import note_usage
 from agent_doorway.api.errors import GatewayError
 from agent_doorway.auth.principal import Principal
 from agent_doorway.metering.budget import budget_check
@@ -182,12 +183,13 @@ def metered_stream(
         event = usage_event(
             principal, requested_model, served, usage, state.prices, status, True, task
         )
-        if status == "complete" or not budgeted:
-            return event
-        price = state.prices.price(served.model)
-        worst = Usage(input_tokens or 0, max_tokens)
-        cost = cost_micros(price, worst) if price is not None else None
-        return replace(event, input_tokens=input_tokens, cost_micros=cost)
+        if status != "complete" and budgeted:
+            price = state.prices.price(served.model)
+            worst = Usage(input_tokens or 0, max_tokens)
+            cost = cost_micros(price, worst) if price is not None else None
+            event = replace(event, input_tokens=input_tokens, cost_micros=cost)
+        note_usage(request, event)  # the call's audit end row reads it
+        return event
 
     return record_stream(events, recorder=state.usage, build=build, spend=state.spend)
 
@@ -204,5 +206,6 @@ async def record_response(
     event = usage_event(
         principal, requested_model, served, usage, state.prices, "complete", False, task
     )
+    note_usage(request, event)
     await settle(state.usage, event, state.spend)
     return event

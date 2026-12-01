@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent_doorway.api.app import create_app
+from agent_doorway.audit.log import MemoryAuditLog
 from agent_doorway.auth.principal import Principal
 from agent_doorway.config import Settings
 from agent_doorway.metering.spend import MemorySpendTracker
@@ -97,6 +98,7 @@ def make_client(
         upstreams: Any = None,
         usage_recorder: Any = None,
         spend: Any = None,
+        audit: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -117,6 +119,7 @@ def make_client(
             upstreams=upstreams,
             usage_recorder=usage_recorder or MemoryUsageRecorder(),
             spend=spend or MemorySpendTracker(),
+            audit=audit or MemoryAuditLog(),
         )
         return TestClient(app)
 

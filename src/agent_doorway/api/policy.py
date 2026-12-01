@@ -39,8 +39,9 @@ def apply_policy(
 
     decision = model_allowed(policy, tenant, team, canonical.model)
     if not decision.allowed:
-        _log(principal, "block", (decision.rule or "models",), "")
-        raise GatewayError(403, "permission", decision.message)
+        rule = decision.rule or "models"
+        _log(principal, "block", (rule,), "")
+        raise GatewayError(403, "permission", decision.message, headers={"X-Doorway-Rules": rule})
 
     decision = declared_tools_allowed(policy, tenant, team, canonical.tools)
     if not decision.allowed:

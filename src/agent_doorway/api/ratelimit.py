@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
+from agent_doorway.api.audit import remember_principal
 from agent_doorway.api.auth import require_principal
 from agent_doorway.api.errors import GatewayError
 from agent_doorway.auth.principal import Principal
@@ -46,4 +47,5 @@ async def enforce_rate_limit(
                 f"Rate limit for this {label} exceeded. Retry after {retry_after} s.",
                 headers={"Retry-After": str(retry_after)},
             )
+    remember_principal(request, principal)  # from here on, refusals are audited
     return principal

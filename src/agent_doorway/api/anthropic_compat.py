@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_doorway.api.audit import audit_end, audit_start, hashed_body, sha256_hex
 from agent_doorway.api.errors import (
     anthropic_error_body,
     from_provider_error,
@@ -301,25 +302,30 @@ async def messages(
     task = task_id(request)
     canonical, policy_headers = apply_policy(request, principal, to_canonical(body))
     policy_headers = {**policy_headers, **await check_budget(request, principal, body.model)}
+    call = await audit_start(request, principal, body.model, task, policy_headers)
     dispatcher: Dispatcher = request.app.state.dispatcher
     message_id = f"msg_{uuid.uuid4().hex}"
     if body.stream:
         events, served = await dispatcher.stream(canonical)
+        call.served = served
         events = checked_stream(request, principal, canonical, events)
         events = metered_stream(
             request, principal, body.model, served, task, events, canonical.max_tokens
         )
         policy_headers = {**policy_headers, **metering_headers(None, task)}
         return StreamingResponse(
-            stream_body(events, message_id, served.model),
+            hashed_body(stream_body(events, message_id, served.model), request, principal, call),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
+    call.served = served
     # Recorded before the output check: a call the gateway blocks was still made (and billed).
     usage = await record_response(request, principal, body.model, served, response.usage, task)
     check_response(request, principal, canonical, response)
     policy_headers = {**policy_headers, **metering_headers(usage, task)}
-    return JSONResponse(
+    out = JSONResponse(
         message_body(message_id, response), headers={**served_headers(served), **policy_headers}
     )
+    await audit_end(request, principal, call, out.status_code, sha256_hex(bytes(out.body)))
+    return out
