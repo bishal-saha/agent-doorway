@@ -2,21 +2,62 @@
 
 Each wire format (OpenAI, Anthropic) is translated into these types at the edge, and each
 provider translates out of them. N formats and M providers need N + M translators, not N x M.
-Phase 2 is text only; tool calls and images arrive in later phases.
+Text and tool calls (phase 5); images are not supported yet.
 """
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 Role = Literal["user", "assistant"]
-StopReason = Literal["end_turn", "max_tokens", "stop_sequence"]
+StopReason = Literal["end_turn", "max_tokens", "stop_sequence", "tool_use"]
+
+
+@dataclass(frozen=True)
+class ToolDef:
+    """A tool the client offers the model. ``input_schema`` is a JSON Schema for its arguments."""
+
+    name: str
+    description: str | None
+    input_schema: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolChoice:
+    """auto: the model decides; any: it must call some tool; none: it must not; tool: this one."""
+
+    mode: Literal["auto", "any", "none", "tool"]
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.mode == "tool") != (self.name is not None):
+            raise ValueError("a tool name is required for mode 'tool' and only for it")
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """The model asking for a tool to be run. Arguments are already parsed from JSON."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """What the client sends back after running a tool. ``call_id`` names the ToolCall."""
+
+    call_id: str
+    content: str
+    is_error: bool = False
 
 
 @dataclass(frozen=True)
 class Message:
     role: Role
-    content: str
+    content: str  # may be "" when the message only carries tool calls or results
+    tool_calls: tuple[ToolCall, ...] = ()  # assistant messages only
+    tool_results: tuple[ToolResult, ...] = ()  # user messages only
 
 
 @dataclass(frozen=True)
@@ -26,6 +67,8 @@ class ChatRequest:
     max_tokens: int
     system: str | None = None
     temperature: float | None = None
+    tools: tuple[ToolDef, ...] = ()
+    tool_choice: ToolChoice | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +83,7 @@ class ChatResponse:
     text: str
     stop_reason: StopReason
     usage: Usage
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,7 +97,15 @@ class StreamEnd:
     usage: Usage
 
 
-StreamEvent = TextDelta | StreamEnd
+@dataclass(frozen=True)
+class ToolCallEvent:
+    """One complete tool call. Adapters buffer the upstream fragments, so a call is never partial:
+    that is what lets the gateway check a call before the client sees it."""
+
+    call: ToolCall
+
+
+StreamEvent = TextDelta | ToolCallEvent | StreamEnd
 
 
 class ProviderError(Exception):
@@ -77,5 +129,5 @@ class Provider(Protocol):
     async def complete(self, request: ChatRequest) -> ChatResponse: ...
 
     def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
-        """Yield TextDelta events, then exactly one StreamEnd."""
+        """Yield TextDelta and ToolCallEvent events, then exactly one StreamEnd."""
         ...

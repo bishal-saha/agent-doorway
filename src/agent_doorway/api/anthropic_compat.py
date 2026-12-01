@@ -121,7 +121,7 @@ async def stream_body(
             if isinstance(event, TextDelta):
                 delta = {"type": "text_delta", "text": event.text}
                 yield emit("content_block_delta", index=0, delta=delta)
-            else:
+            elif isinstance(event, StreamEnd):
                 end = event
     except ProviderError as exc:
         # Too late for an HTTP status: the Anthropic stream format has an "error" event for this.

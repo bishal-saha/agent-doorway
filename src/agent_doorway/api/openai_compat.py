@@ -172,7 +172,7 @@ async def stream_body(
         async for event in events:
             if isinstance(event, TextDelta):
                 yield sse(chunk({"content": event.text}))
-            else:
+            elif isinstance(event, StreamEnd):
                 end = event
     except ProviderError as exc:
         # Too late for an HTTP status: report in the stream and stop without [DONE], so the
