@@ -59,8 +59,8 @@ client.messages.create(model="mock", max_tokens=100, messages=[{"role": "user", 
 Both support `stream=True`. Models named `claude-*` go to Anthropic when `ANTHROPIC_API_KEY` is
 set; other names go to an OpenAI-compatible server when `OPENAI_API_KEY` or
 `DOORWAY_OPENAI_BASE_URL` is set, in your shell or a `.env` file; Compose passes them to the
-gateway (see [`.env.example`](.env.example)). Phase 2 is text only:
-requests with tools or images are refused with a clear 400.
+gateway (see [`.env.example`](.env.example)). Images are not supported yet: requests
+with them are refused with a clear 400.
 
 ## Reliability
 
@@ -107,6 +107,26 @@ uv run doorway policy check policies/*.yaml   # validate policy files; exits 1 o
 
 The heuristics are one layer, not a promise to stop every injection; tool access is enforced
 server-side from phase 5.
+
+## Tool calling
+
+Clients can declare tools and send tool results through both API shapes, streaming or not. Every
+tool call a model makes is checked before the client sees it: the tool must have been declared, its
+arguments must match the tool's JSON Schema, and the team's policy must allow it (otherwise a 502
+naming the rule). Tool results are scanned for prompt injection (flag only) and PII is redacted in
+them. See [ADR 0006](docs/adr/0006-tool-calling.md).
+
+```bash
+docker compose up -d --build --wait
+./demo/tool-call.sh   # the mock calls a tool, gets the result, then two refusals
+# == 3. the model calls it with bad arguments
+#   HTTP/1.1 502 Bad Gateway
+#   x-doorway-rules: output.tool_arguments
+#   error: Blocked by policy: rule output.tool_arguments.
+```
+
+The mock provider calls a declared tool when a message contains `/tool <name> <json-object>`, so
+tool flows need no API key.
 
 ## Development
 
