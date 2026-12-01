@@ -11,4 +11,11 @@ rate_limits:
 teams:
   support:
     models: ["mock", "smart"]
-    tools: ["orders.lookup", "orders.status", "refunds.lookup"] # enforced from phase 5
+    tools: ["orders.lookup", "orders.status", "refunds.lookup"] # MCP tools (server.tool) this team may use
+mcp_servers: # upstream MCP servers, reached through /v1/mcp/<name> (phase 5)
+  orders:
+    url: http://kestrel-mcp:8000/orders/mcp
+    timeout_seconds: 5
+  refunds:
+    url: http://kestrel-mcp:8000/refunds/mcp
+    timeout_seconds: 5

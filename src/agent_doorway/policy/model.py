@@ -5,10 +5,15 @@ time instead of a rule that silently does nothing. Budgets and body capture join
 phase 6.
 """
 
+import re
+from ipaddress import ip_address
 from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from agent_doorway.egress.policy import EgressPolicy, check_address
 
 PiiKind = Literal["card", "iban", "email", "phone"]
 GuardrailLevel = Literal["off", "standard", "strict"]
@@ -49,6 +54,37 @@ class TeamPolicy(_Strict):
     tools: tuple[str, ...] | None = None
 
 
+SERVER_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")
+
+
+class McpServer(_Strict):
+    """An upstream MCP server the tenant's agents reach through ``/v1/mcp/<name>``."""
+
+    url: str
+    timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+
+    @field_validator("url")
+    @classmethod
+    def _plain_http_url(cls, value: str) -> str:
+        # Messages never repeat the URL: it could carry credentials.
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("must be an http:// or https:// URL with a host")
+        if parts.username is not None or parts.password is not None:
+            raise ValueError("must not contain a user name or password")
+        if parts.fragment:
+            raise ValueError("must not contain a #fragment")
+        try:
+            literal = ip_address(parts.hostname)
+        except ValueError:
+            return value  # a name: checked when connecting, against every address it resolves to
+        # A literal IP is checked now only for the addresses that are never allowed; whether an
+        # internal address is allowed depends on the operator's egress settings, known at connect.
+        if check_address(parts.hostname, literal, EgressPolicy()) == "egress.metadata":
+            raise ValueError("points at a cloud metadata address, which is never allowed")
+        return value
+
+
 class Policy(_Strict):
     version: Literal[1] = 1
     models: tuple[str, ...] = ("*",)
@@ -56,6 +92,15 @@ class Policy(_Strict):
     pii: PiiSettings = PiiSettings()
     rate_limits: RateLimits = RateLimits()
     teams: dict[str, TeamPolicy] = Field(default_factory=dict)
+    mcp_servers: dict[str, McpServer] = Field(default_factory=dict)
+
+    @field_validator("mcp_servers")
+    @classmethod
+    def _server_names(cls, value: dict[str, McpServer]) -> dict[str, McpServer]:
+        for name in value:
+            if not SERVER_NAME.fullmatch(name):
+                raise ValueError("server names use 1-39 lowercase letters, digits or hyphens")
+        return value
 
 
 class PolicyError(Exception):
