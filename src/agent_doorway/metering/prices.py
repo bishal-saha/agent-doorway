@@ -76,6 +76,11 @@ def load_prices(path: Path | None) -> PriceTable:
     return table
 
 
+def usd(micros: int) -> str:
+    """Micro-dollars as USD with 6 decimals, e.g. 18000 -> "0.018000"."""
+    return f"{Decimal(micros) / Decimal(1_000_000):.6f}"
+
+
 def cost_micros(price: ModelPrice, usage: Usage) -> int:
     """Micro-dollars for one call, rounded up."""
     exact = usage.input_tokens * price.input_per_mtok + usage.output_tokens * price.output_per_mtok

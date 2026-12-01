@@ -14,7 +14,6 @@ disconnect can't skip it, and bounded to 2 seconds, so a slow database can't hol
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from datetime import UTC, datetime
-from decimal import Decimal
 
 import anyio
 from fastapi import Request
@@ -22,7 +21,7 @@ from fastapi import Request
 from agent_doorway.api.errors import GatewayError
 from agent_doorway.auth.principal import Principal
 from agent_doorway.metering.budget import budget_check
-from agent_doorway.metering.prices import PriceTable, cost_micros
+from agent_doorway.metering.prices import PriceTable, cost_micros, usd
 from agent_doorway.metering.spend import SpendTracker, month_key
 from agent_doorway.metering.usage import UsageEvent, UsageRecorder, UsageStatus
 from agent_doorway.policy.store import PolicyStore
@@ -74,11 +73,6 @@ def usage_event(
         status=status,
         streamed=streamed,
     )
-
-
-def usd(micros: int) -> str:
-    """Micro-dollars as USD with 6 decimals, e.g. 18000 -> "0.018000"."""
-    return f"{Decimal(micros) / Decimal(1_000_000):.6f}"
 
 
 def metering_headers(event: UsageEvent | None, task: str | None) -> dict[str, str]:
