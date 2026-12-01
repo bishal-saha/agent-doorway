@@ -195,3 +195,22 @@ def test_gateway_signs_heads_while_running(
         while not read_checkpoints(directory, tenant) and time.monotonic() < deadline:
             time.sleep(0.05)
     assert read_checkpoints(directory, tenant)[-1].seq == 2
+
+
+async def test_torn_last_line_is_not_tampering(key_path: Path, tmp_path: Path) -> None:
+    # A crash mid-write leaves a line without its newline; readers skip it (it may also be a
+    # write in progress) and the next append drops it (review, re-graded Important).
+    key = load_signing_key(key_path)
+    log = await filled_log(3)
+    seq, head = await log.head(TENANT)
+    write_checkpoint(tmp_path, key, TENANT, seq, head, NOW)
+    path = tmp_path / f"{TENANT}.jsonl"
+    with path.open("a") as handle:
+        handle.write('{"tenant_id": "half a li')
+    assert len(read_checkpoints(tmp_path, TENANT)) == 1
+    assert problems(await rows_of(log), key_path, tmp_path) == []
+    await log.append(AuditEntry(tenant_id=TENANT, event="request.refused"))
+    seq, head = await log.head(TENANT)
+    write_checkpoint(tmp_path, key, TENANT, seq, head, NOW)
+    assert [c.seq for c in read_checkpoints(tmp_path, TENANT)] == [3, 4]
+    assert problems(await rows_of(log), key_path, tmp_path) == []

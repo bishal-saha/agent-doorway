@@ -77,8 +77,34 @@ class AuditLog(Protocol):
         ...
 
 
+# Column sizes (migration 0003). Some values come from clients (a model or tool name, a task id):
+# a value the database would refuse must not turn into a false "audit down" 503, so it is cut to
+# size, and NUL (which Postgres text can't hold) replaced, before the row is hashed and stored.
+LIMITS = {
+    "event": 32,
+    "key_prefix": 11,
+    "task_id": 128,
+    "requested_model": 200,
+    "provider": 40,
+    "model": 200,
+    "action": 8,
+    "tool": 200,
+    "server": 40,
+    "detail": 500,
+}
+RULE_LIMIT = 100
+
+
+def _fit(value: str, limit: int) -> str:
+    return value.replace("\x00", "\ufffd")[:limit]
+
+
 def next_row(entry: AuditEntry, seq: int, prev_hash: str, now: datetime) -> AuditRow:
     values: dict[str, Any] = {f.name: getattr(entry, f.name) for f in fields(entry)}
+    for name, limit in LIMITS.items():
+        if isinstance(values[name], str):
+            values[name] = _fit(values[name], limit)
+    values["rules"] = tuple(_fit(rule, RULE_LIMIT) for rule in values["rules"])
     row = AuditRow(id=uuid.uuid4(), seq=seq, created_at=now, prev_hash=prev_hash, **values)
     return AuditRow(**{**_values(row), "row_hash": row_hash(prev_hash, row)})
 

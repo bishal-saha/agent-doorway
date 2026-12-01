@@ -5,7 +5,8 @@ The audit chain never holds text, only sha256 hashes. A tenant whose policy says
 
 - ``full``: the exact bytes that were hashed (so hashing the stored text gives the audit hash);
 - ``redacted``: the same, with every JSON string run through the PII redactor (all four kinds);
-  a stream is redacted line by line, each ``data:`` payload on its own.
+  in a stream, the answer text of all events is joined and redacted as one (models split an
+  email or card number across events), every other event on its own.
 
 Each captured body expires after the tenant's ``retention_days`` and is deleted by a loop in the
 gateway. ``doorway bodies purge`` deletes on request (erasure). Every purge appends a
@@ -71,16 +72,54 @@ def _redact_json(text: str) -> str:
     return json.dumps(_redact_value(parsed), ensure_ascii=False)
 
 
-def redact_body(text: str, sse: bool) -> str:
-    if not sse:
-        return _redact_json(text)
-    lines = []
-    for line in text.split("\n"):
-        if line.startswith("data:") and line[5:].strip() != "[DONE]":
-            lines.append("data: " + _redact_json(line[5:].strip()))
+def _text_slot(event: Any) -> tuple[dict[str, Any], str] | None:
+    """Where a streamed event carries answer text: the OpenAI shape's ``choices[0].delta.content``
+    or the Anthropic shape's ``text_delta``. None for every other event."""
+    if not isinstance(event, dict):
+        return None
+    choices = event.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        delta = choices[0].get("delta")
+        if isinstance(delta, dict) and isinstance(delta.get("content"), str):
+            return delta, "content"
+    delta = event.get("delta")
+    if isinstance(delta, dict) and delta.get("type") == "text_delta":
+        if isinstance(delta.get("text"), str):
+            return delta, "text"
+    return None
+
+
+def _redact_stream(text: str) -> str:
+    """Models stream a few characters per event, so an email or card number is split across
+    events and no single event matches. The answer text of all events is joined and redacted
+    as one; the whole redacted text goes into the first text event and the others are emptied,
+    so the stored stream keeps its shape. Every other event is redacted on its own."""
+    lines = text.split("\n")
+    slots: list[tuple[int, Any, dict[str, Any], str]] = []
+    for number, line in enumerate(lines):
+        payload = line[5:].strip() if line.startswith("data:") else None
+        if payload is None or payload == "[DONE]":
+            continue
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            lines[number] = "data: " + redact(payload, ALL_KINDS)[0]
+            continue
+        slot = _text_slot(event)
+        if slot is None:
+            lines[number] = "data: " + json.dumps(_redact_value(event), ensure_ascii=False)
         else:
-            lines.append(line)
+            slots.append((number, event, *slot))
+    joined = "".join(holder[key] for _, _, holder, key in slots)
+    redacted = redact(joined, ALL_KINDS)[0]
+    for position, (number, event, holder, key) in enumerate(slots):
+        holder[key] = redacted if position == 0 else ""
+        lines[number] = "data: " + json.dumps(_redact_value(event), ensure_ascii=False)
     return "\n".join(lines)
+
+
+def redact_body(text: str, sse: bool) -> str:
+    return _redact_stream(text) if sse else _redact_json(text)
 
 
 def captured(

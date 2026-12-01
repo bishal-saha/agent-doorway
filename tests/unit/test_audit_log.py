@@ -89,3 +89,15 @@ async def test_append_error_is_unavailable() -> None:
 async def test_append_bounded_returns_the_row() -> None:
     row = await append_bounded(MemoryAuditLog(), entry())
     assert row.seq == 1
+
+
+async def test_overlong_and_nul_values_are_clamped() -> None:
+    # Client-supplied values must not make the database refuse the row, which fail-closed would
+    # turn into a false "audit down" 503 (review, re-graded Important).
+    log = MemoryAuditLog()
+    row = await log.append(
+        entry(requested_model="m" * 300, tool="bad\x00tool", task_id="t", rules=("r" * 150,))
+    )
+    assert row.requested_model is not None and len(row.requested_model) == 200
+    assert row.tool == "bad�tool"
+    assert row.rules == ("r" * 100,)

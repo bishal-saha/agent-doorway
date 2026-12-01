@@ -121,3 +121,16 @@ async def test_cli_queries_and_tenants(sessions: async_sessionmaker[AsyncSession
         assert (everything, only_t2) == ([1, 2], [2])
         assert (await queries.head(session, acme))[0] == 2
         assert await queries.head(session, globex) == (0, "0" * 64)
+
+
+async def test_overlong_and_nul_values_are_stored(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    acme = await tenant(sessions, "acme")
+    log = SqlAuditLog(sessions)
+    await log.append(
+        AuditEntry(tenant_id=acme, event="call.start", requested_model="m" * 201, tool="a\x00b")
+    )
+    stored = await rows(log, acme)
+    assert len(stored[0].requested_model) == 200
+    assert verify_chain(stored, now=datetime.now(UTC), grace=GRACE).ok

@@ -240,3 +240,25 @@ def test_capture_failure_is_fail_open(
     assert client.post(CHAT, json=BODY, headers=auth_headers).status_code == 200
     events = [r.event for r in log._chains[test_principal.tenant_id]]
     assert events == ["call.start", "call.end"]
+
+
+def test_redacted_stream_catches_pii_split_across_deltas() -> None:
+    # Models stream a few characters at a time: no single event holds the whole email or card
+    # (review, Important 2). Both API shapes.
+    pieces = ["Contact jo", "@example", ".com or card 4242 4242", " 4242 4242", " thanks"]
+    openai = "".join(
+        f"data: {json.dumps({'choices': [{'index': 0, 'delta': {'content': p}}]})}\n\n"
+        for p in pieces
+    )
+
+    def text_delta(piece: str) -> str:
+        delta = {"type": "text_delta", "text": piece}
+        event = {"type": "content_block_delta", "index": 0, "delta": delta}
+        return f"event: content_block_delta\ndata: {json.dumps(event)}\n\n"
+
+    anthropic = "".join(text_delta(p) for p in pieces)
+    for stream in (openai + "data: [DONE]\n\n", anthropic):
+        out = redact_body(stream, sse=True)
+        assert "example.com" not in out and "4242" not in out, out
+        assert "[REDACTED:email]" in out and "[REDACTED:card]" in out
+        assert "thanks" in out

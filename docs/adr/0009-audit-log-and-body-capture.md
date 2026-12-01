@@ -54,7 +54,9 @@ how the gateway gets both.
   retention lock, for example). `verify` needs only the public key.
 - **Body capture is opt-in, per tenant** (`bodies: {capture, retention_days}` in the policy):
   `off` (the default: hashes only), `redacted` (every JSON string run through the PII redactor,
-  all four kinds; streams line by line) or `full` (the exact bytes that were hashed). Captured
+  all four kinds; in a stream the answer text of all events is joined and redacted as one, since
+  models split an email or card number across events) or `full` (the exact bytes that were
+  hashed). Captured
   text lives in a separate table, `captured_bodies`, with an expiry (`retention_days`, 30 by
   default), deleted by a gateway loop, and erasable on request with `doorway bodies purge`. A
   purge deletes text and appends its audit row in one transaction. Capture is fail open: a body
@@ -70,11 +72,16 @@ how the gateway gets both.
   are a warning unless `--strict`. Without a key and checkpoints it says plainly that a full
   rewrite can't be detected.
 - Every model call costs two extra short transactions on the tenant's head row. Calls of one
-  tenant queue on that lock for the length of an insert; other tenants are unaffected.
+  tenant queue on that lock for the length of an insert. Other tenants don't wait on that lock,
+  but waiting appends hold connections from the shared pool, so sustained traffic from one hot
+  tenant can slow everyone's start rows (not load-tested yet; phase 9 measures it).
 - When Postgres is down the gateway refuses calls with a 503 instead of making unaudited ones.
   (It already needed Postgres to check API keys.)
 - A database superuser can still change rows (scenario 6 does, with triggers off). The point is
   that it is detected, not that it is impossible.
+- Values a client controls (a model or tool name, a task id) are cut to their column's size,
+  and NUL replaced, before a row is hashed: a value the database would refuse must not look
+  like an audit outage.
 - Hashes of short, guessable prompts can be brute-forced. The chain never claims they are secret,
   only that they bind the row to the exchange.
 - `full` capture keeps personal data as sent. It is meant for dev and test tenants and short

@@ -45,6 +45,8 @@ class Checkpoint:
     signature: str  # base64 of the Ed25519 signature
 
 
+# Stray bytes in a damaged file round-trip exactly, so offsets stay byte-accurate.
+BYTES = "surrogateescape"
 BROKEN = Checkpoint("", 0, "", "", "", "")  # stands in for a line that isn't a checkpoint
 
 
@@ -117,11 +119,18 @@ def _parse(line: str) -> Checkpoint:
         return BROKEN
 
 
+def _complete_lines(text: str) -> list[str]:
+    """Lines that end in a newline. A last line without one is a write in progress, or one a
+    crash cut short (never fsynced, never finished): not a checkpoint, and not tampering."""
+    finished = text[: text.rfind("\n") + 1]
+    return [line for line in finished.splitlines() if line.strip()]
+
+
 def read_checkpoints(directory: Path, tenant_id: uuid.UUID) -> list[Checkpoint]:
     path = _file(directory, tenant_id)
     if not path.exists():
         return []
-    return [_parse(line) for line in path.read_text().splitlines() if line.strip()]
+    return [_parse(line) for line in _complete_lines(path.read_text("utf-8", BYTES))]
 
 
 def write_checkpoint(
@@ -146,11 +155,15 @@ def write_checkpoint(
     )
     signature = base64.b64encode(key.sign(_signed_part(unsigned))).decode()
     checkpoint = Checkpoint(**{**asdict(unsigned), "signature": signature})
-    with _file(directory, tenant_id).open("a+") as handle:
+    with _file(directory, tenant_id).open("a+", encoding="utf-8", errors=BYTES) as handle:
         # One writer at a time, across processes: read the last line and append under one lock.
         fcntl.flock(handle, fcntl.LOCK_EX)
         handle.seek(0)
-        lines = [line for line in handle.read().splitlines() if line.strip()]
+        text = handle.read()
+        if not text.endswith("\n") and text:
+            # Drop a line a crash cut short (truncate counts bytes, not characters).
+            handle.truncate(len(text[: text.rfind("\n") + 1].encode("utf-8", BYTES)))
+        lines = _complete_lines(text)
         if lines and _parse(lines[-1]).seq == seq:
             return None
         handle.write(json.dumps(asdict(checkpoint), sort_keys=True) + "\n")

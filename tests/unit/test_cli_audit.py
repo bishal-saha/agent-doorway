@@ -199,3 +199,39 @@ def test_show_columns_line_up_with_long_task_ids(
     for line in lines[1:]:
         assert line[task:].startswith("scenario-7-20261201T124658")
         assert line[model - 2 : model] == "  "  # the next column starts in the same place
+
+
+def test_checkpoint_written_during_verify_is_not_a_false_alarm(
+    monkeypatch: pytest.MonkeyPatch, keys: Path
+) -> None:
+    # The gateway signs a new head while verify is still streaming rows (review, Important 1).
+    from agent_doorway.audit.checkpoint import load_signing_key, write_checkpoint
+
+    rows = rows_ok()
+    serve(monkeypatch, rows)
+    streamed = queries.tenant_rows
+
+    async def rows_then_checkpoint(session: Any, tenant_id: uuid.UUID, task_id: Any = None) -> Any:
+        async for row in streamed(session, tenant_id, task_id):
+            yield row
+        directory = Path(get_settings().checkpoint_dir or "")
+        key = load_signing_key(keys)
+        write_checkpoint(directory, key, TENANT, rows[-1].seq, rows[-1].row_hash, datetime.now(UTC))
+
+    monkeypatch.setattr(queries, "tenant_rows", rows_then_checkpoint)
+    result = runner.invoke(app, ["audit", "verify", "--tenant", "acme"])
+    assert result.exit_code == 0, result.output
+    assert "TAMPERED" not in result.stdout
+
+
+def test_checkpoints_without_public_key_say_not_checked(
+    monkeypatch: pytest.MonkeyPatch, keys: Path
+) -> None:
+    serve(monkeypatch, rows_ok())
+    assert runner.invoke(app, ["audit", "checkpoint", "--tenant", "acme"]).exit_code == 0
+    monkeypatch.delenv("DOORWAY_AUDIT_SIGNING_KEY_FILE")  # verifying elsewhere, without the key
+    get_settings.cache_clear()
+    result = runner.invoke(app, ["audit", "verify", "--tenant", "acme"])
+    assert "no signed checkpoints found" not in result.output
+    assert "1 checkpoint was NOT checked" in result.output
+    assert "DOORWAY_AUDIT_PUBLIC_KEY_FILE" in result.output
