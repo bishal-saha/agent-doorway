@@ -102,3 +102,22 @@ async def test_update_and_delete_refused(
     with pytest.raises(DBAPIError, match="append-only"):
         async with sessions.begin() as session:
             await session.execute(text(statement))
+
+
+async def test_cli_queries_and_tenants(sessions: async_sessionmaker[AsyncSession]) -> None:
+    from agent_doorway.audit import queries
+
+    acme, globex = await tenant(sessions, "acme"), await tenant(sessions, "globex")
+    log = SqlAuditLog(sessions)
+    await log.append(AuditEntry(tenant_id=acme, event="request.refused", task_id="t-1"))
+    await log.append(AuditEntry(tenant_id=acme, event="request.refused", task_id="t-2"))
+    assert set(await log.tenants()) == {acme}
+    async with sessions() as session:
+        assert await queries.tenant_id(session, "acme") == acme
+        with pytest.raises(ValueError, match="No tenant 'nope'"):
+            await queries.tenant_id(session, "nope")
+        everything = [row.seq async for row in queries.tenant_rows(session, acme)]
+        only_t2 = [row.seq async for row in queries.tenant_rows(session, acme, "t-2")]
+        assert (everything, only_t2) == ([1, 2], [2])
+        assert (await queries.head(session, acme))[0] == 2
+        assert await queries.head(session, globex) == (0, "0" * 64)

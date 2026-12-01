@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
+import anyio
 import httpx2
 from fastapi import FastAPI
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
@@ -13,6 +14,7 @@ from agent_doorway import __version__
 from agent_doorway.admin.service import SqlAuthenticator
 from agent_doorway.api import anthropic_compat, health, openai_compat
 from agent_doorway.api.errors import install_error_handlers
+from agent_doorway.audit.checkpoint import checkpoint_loop, load_signing_key
 from agent_doorway.audit.log import AuditLog, SqlAuditLog
 from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
@@ -132,10 +134,25 @@ def create_app(
         security_settings=None,
     )
 
+    signing_key = (
+        load_signing_key(settings.audit_signing_key_file)
+        if settings.audit_signing_key_file is not None and settings.checkpoint_dir is not None
+        else None  # no checkpoints: `doorway audit verify` says a rewrite can't be detected
+    )
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        async with mcp_manager.run():
+        async with mcp_manager.run(), anyio.create_task_group() as background:
+            if signing_key is not None and settings.checkpoint_dir is not None:
+                background.start_soon(
+                    checkpoint_loop,
+                    audit,
+                    settings.checkpoint_dir,
+                    signing_key,
+                    settings.checkpoint_interval_seconds,
+                )
             yield
+            background.cancel_scope.cancel()
         for probe in owned_probes:
             await probe.close()
         if engine is not None:

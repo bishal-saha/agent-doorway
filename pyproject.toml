@@ -10,6 +10,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.30",
+    "cryptography>=50.0.2",
     "fastapi>=0.115",
     "httpx2>=2.16.2",
     "jsonschema>=4.23",

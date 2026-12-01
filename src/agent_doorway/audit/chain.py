@@ -124,19 +124,24 @@ def row_hash(prev_hash: str, row: AuditRow) -> str:
     return hashlib.sha256(prev_hash.encode() + b"\n" + canonical_json(row)).hexdigest()
 
 
-def verify_chain(rows: Iterable[AuditRow], *, now: datetime, grace: timedelta) -> ChainReport:
-    """Check rows given in ``seq`` order. Calls started more than ``grace`` ago with no end row
-    are listed as unfinished: a warning (the answer may have gone out unrecorded), not tampering.
-    """
-    report = ChainReport()
-    expected_seq, prev = 1, GENESIS
-    open_calls: dict[uuid.UUID, datetime] = {}
-    for row in rows:
+class ChainVerifier:
+    """Checks rows one at a time, in ``seq`` order, so a long chain never has to fit in memory."""
+
+    def __init__(self) -> None:
+        self._report = ChainReport()
+        self._expected_seq = 1
+        self._prev = GENESIS
+        self._open_calls: dict[uuid.UUID, datetime] = {}
+
+    def add(self, row: AuditRow) -> None:
+        report = self._report
         report.rows += 1
-        if row.seq != expected_seq:
+        if row.seq != self._expected_seq:
             # A missing row also breaks the link; the gap is the one problem to report.
-            report.problems.append(Problem(row.seq, "seq_gap", f"expected seq {expected_seq}"))
-        elif row.prev_hash != prev:
+            report.problems.append(
+                Problem(row.seq, "seq_gap", f"expected seq {self._expected_seq}")
+            )
+        elif row.prev_hash != self._prev:
             report.problems.append(
                 Problem(row.seq, "link_broken", "prev_hash doesn't match the row before")
             )
@@ -145,10 +150,24 @@ def verify_chain(rows: Iterable[AuditRow], *, now: datetime, grace: timedelta) -
                 Problem(row.seq, "hash_mismatch", "the row changed after it was written")
             )
         if row.call_id is not None and row.event in STARTS:
-            open_calls[row.call_id] = row.created_at
+            self._open_calls[row.call_id] = row.created_at
         elif row.call_id is not None and row.event in ENDS:
-            open_calls.pop(row.call_id, None)
-        expected_seq, prev = row.seq + 1, row.row_hash
+            self._open_calls.pop(row.call_id, None)
+        self._expected_seq, self._prev = row.seq + 1, row.row_hash
         report.head_seq, report.head_hash = row.seq, row.row_hash
-    report.unfinished = [call for call, at in open_calls.items() if now - at > grace]
-    return report
+
+    def finish(self, *, now: datetime, grace: timedelta) -> ChainReport:
+        """Calls started more than ``grace`` ago with no end row are listed as unfinished: a
+        warning (the answer may have gone out unrecorded), not tampering."""
+        self._report.unfinished = [
+            call for call, at in self._open_calls.items() if now - at > grace
+        ]
+        return self._report
+
+
+def verify_chain(rows: Iterable[AuditRow], *, now: datetime, grace: timedelta) -> ChainReport:
+    """Check rows given in ``seq`` order (see ``ChainVerifier``)."""
+    verifier = ChainVerifier()
+    for row in rows:
+        verifier.add(row)
+    return verifier.finish(now=now, grace=grace)

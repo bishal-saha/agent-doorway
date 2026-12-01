@@ -72,6 +72,10 @@ class AuditLog(Protocol):
         """``(seq, row_hash)`` of the last row; ``(0, GENESIS)`` when there is none."""
         ...
 
+    async def tenants(self) -> list[uuid.UUID]:
+        """Every tenant with at least one row (whose chain a checkpoint can cover)."""
+        ...
+
 
 def next_row(entry: AuditEntry, seq: int, prev_hash: str, now: datetime) -> AuditRow:
     values: dict[str, Any] = {f.name: getattr(entry, f.name) for f in fields(entry)}
@@ -119,12 +123,15 @@ class MemoryAuditLog:
         chain = self._chains.get(tenant_id)
         return (chain[-1].seq, chain[-1].row_hash) if chain else (0, GENESIS)
 
+    async def tenants(self) -> list[uuid.UUID]:
+        return [tenant for tenant, chain in self._chains.items() if chain]
+
     def replace_rows(self, tenant_id: uuid.UUID, rows: list[AuditRow]) -> None:
         """Tests only: what an attacker with write access to the store could do."""
         self._chains[tenant_id] = rows
 
 
-def _from_db(event: AuditEvent) -> AuditRow:
+def from_db(event: AuditEvent) -> AuditRow:
     values = {f.name: getattr(event, f.name) for f in fields(AuditRow)}
     values["rules"] = tuple(event.rules or ())
     return AuditRow(**values)
@@ -162,9 +169,14 @@ class SqlAuditLog:
                 .execution_options(yield_per=500)
             )
             async for event in result:
-                yield _from_db(event)
+                yield from_db(event)
 
     async def head(self, tenant_id: uuid.UUID) -> tuple[int, str]:
         async with self._sessions() as session:
             head = await session.get(AuditHead, tenant_id)
         return (head.seq, head.row_hash) if head is not None else (0, GENESIS)
+
+    async def tenants(self) -> list[uuid.UUID]:
+        async with self._sessions() as session:
+            found = await session.scalars(select(AuditHead.tenant_id).where(AuditHead.seq > 0))
+            return list(found)

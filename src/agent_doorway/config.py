@@ -81,8 +81,24 @@ class Settings(BaseSettings):
     # Metering (phase 6): a price file to use instead of the one shipped with the gateway.
     prices_file: Path | None = None
 
+    # Audit (phase 6b): the Ed25519 key that signs checkpoints of each tenant's chain head, and
+    # where the signed lines go (outside Postgres). Unset: no checkpoints, and `doorway audit
+    # verify` warns that a full rewrite of the table can't be detected. The public key verifies;
+    # it defaults to the signing key's ".pub" file beside it.
+    audit_signing_key_file: Path | None = None
+    audit_public_key_file: Path | None = None
+    checkpoint_dir: Path | None = None
+    checkpoint_interval_seconds: float = Field(default=300.0, gt=0, le=86400)
+
     @field_validator(
-        "anthropic_api_key", "openai_api_key", "openai_base_url", "policy_dir", mode="before"
+        "anthropic_api_key",
+        "openai_api_key",
+        "openai_base_url",
+        "policy_dir",
+        "audit_signing_key_file",
+        "audit_public_key_file",
+        "checkpoint_dir",
+        mode="before",
     )
     @classmethod
     def _empty_means_unset(cls, value: object) -> object:
