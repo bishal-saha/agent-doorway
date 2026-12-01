@@ -1,0 +1,28 @@
+[project]
+name = "kestrel-mcp"
+version = "0.1.0"
+description = "Demo upstream MCP servers for Agent Doorway: Kestrel Outfitters orders and refunds."
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+dependencies = [
+    "mcp==2.3.0",
+    # The shared, fictional Kestrel Outfitters data set, pinned to one commit like the AI Lab code.
+    "kestrel-outfitters @ git+https://github.com/bishal-saha/books-code@dec08d386d3131dce9755d74ff8d643cce4f7a11#subdirectory=_shared/kestrel",
+    "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "anyio>=4.9"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kestrel_mcp"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

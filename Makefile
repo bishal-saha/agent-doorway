@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2
+.PHONY: check fmt test test-integration demo-2 demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -23,3 +23,7 @@ test-integration:
 ## Scenario 2: one injection attempt, a standard and a strict tenant (needs `docker compose up`).
 demo-2:
 	./demo/scenario-2-injection.sh
+
+## Tests of the demo upstream MCP servers (their own uv project in demo/kestrel-mcp).
+demo-test:
+	cd demo/kestrel-mcp && uv run pytest -q
