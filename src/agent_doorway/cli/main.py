@@ -12,6 +12,7 @@ from agent_doorway.cli.audit import audit_app
 from agent_doorway.cli.bodies import bodies_app
 from agent_doorway.cli.common import load_settings_or_exit
 from agent_doorway.cli.policy import policy_app
+from agent_doorway.cli.prices import prices_app
 from agent_doorway.cli.usage import usage_app
 
 app = typer.Typer(help="Agent Doorway: a control plane for company AI.", no_args_is_help=True)
@@ -24,6 +25,7 @@ app.add_typer(usage_app, name="usage")
 app.add_typer(audit_app, name="audit")
 app.add_typer(bodies_app, name="bodies")
 app.add_typer(admin_keys_app, name="admin-keys")
+app.add_typer(prices_app, name="prices")
 
 
 def _print_version(value: bool) -> None:

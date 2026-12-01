@@ -1,0 +1,16 @@
+# The live run's tenant (`make live-run`, opt-in, design §9 Q2): real Claude models only, and a
+# hard monthly budget the gateway enforces itself (402 once spent). USD 10 is the default cap;
+# change it here. Also set a spend limit on the key in the Anthropic console.
+version: 1
+models: ["claude-*"]
+teams:
+  agent:
+    models: ["claude-*"]
+    tools: ["orders.lookup", "orders.status"]
+    budget:
+      monthly_usd: 10
+      warn_at: 0.5
+mcp_servers:
+  orders:
+    url: http://kestrel-mcp:8000/orders/mcp
+    timeout_seconds: 5

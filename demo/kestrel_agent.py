@@ -30,6 +30,9 @@ GATEWAY = os.environ.get("GATEWAY_URL", "http://localhost:8080")
 SUPPORT_KEY = os.environ["DOORWAY_SUPPORT_KEY"]
 FINANCE_KEY = os.environ["DOORWAY_FINANCE_KEY"]
 ORDER = os.environ["KESTREL_ORDER"]
+# `make live-run`: a real Claude model and a task id; otherwise the mock, as in every demo.
+LIVE_MODEL = os.environ.get("LIVE_MODEL")
+LIVE_TASK = os.environ.get("LIVE_TASK")
 
 
 @asynccontextmanager
@@ -83,16 +86,23 @@ async def run_tool_call(key: str, call: Any, ticket: Ticket | None = None) -> st
 async def support_turn() -> None:
     print("== 1. a support agent turn (model and tools both through the gateway)")
     ticket = Ticket()  # every call below carries this trace, so Tempo shows one trace
+    headers = {**ticket.headers(), **({"X-Task-Id": LIVE_TASK} if LIVE_TASK else {})}
     model = openai.AsyncOpenAI(
-        base_url=f"{GATEWAY}/v1", api_key=SUPPORT_KEY, default_headers=ticket.headers()
+        base_url=f"{GATEWAY}/v1", api_key=SUPPORT_KEY, default_headers=headers
     )
+    name = LIVE_MODEL or "mock"
     tools = await function_tools(SUPPORT_KEY, ["orders", "refunds"], ticket)
     print("   tools offered to the model:", ", ".join(t["function"]["name"] for t in tools))
     # The mock model calls a tool when the message contains "/tool <name> <json>".
     ask = f'Where is my order {ORDER}? /tool orders__lookup {{"order_id": "{ORDER}"}}'
+    if LIVE_MODEL:  # a real model decides on its own whether to call the tool
+        ask = f"Where is my order {ORDER}? Look it up and tell me its status in one sentence."
     messages: list[Any] = [{"role": "user", "content": ask}]
-    first = await model.chat.completions.create(model="mock", messages=messages, tools=tools)
-    call = first.choices[0].message.tool_calls[0]  # type: ignore[index]
+    first = await model.chat.completions.create(model=name, messages=messages, tools=tools)
+    if not first.choices[0].message.tool_calls:
+        print(f"   model answers without a tool: {short(first.choices[0].message.content or '')}")
+        return
+    call = first.choices[0].message.tool_calls[0]
     print(f"   model asks for {call.function.name}({call.function.arguments})")  # type: ignore[union-attr]
     result = await run_tool_call(SUPPORT_KEY, call, ticket)
     print(f"   tool result via the gateway: {short(result)}")
@@ -100,7 +110,7 @@ async def support_turn() -> None:
         first.choices[0].message.model_dump(exclude_none=True),
         {"role": "tool", "tool_call_id": call.id, "content": result},
     ]
-    final = await model.chat.completions.create(model="mock", messages=messages, tools=tools)
+    final = await model.chat.completions.create(model=name, messages=messages, tools=tools)
     print(f"   model answers: {short(final.choices[0].message.content or '')}")
     print(f"   trace {ticket.trace_id}: the whole turn, gateway -> provider -> tool")
     print("   Grafana: Explore -> Tempo -> search this trace id (http://localhost:3000/explore)")
@@ -133,6 +143,8 @@ async def finance_refund_retried() -> None:
 
 async def main() -> None:
     await support_turn()
+    if LIVE_MODEL:
+        return  # the live run is one ticket; the refund demos stay on the mock
     await support_cannot_refund()
     await finance_refund_retried()
 

@@ -1,4 +1,4 @@
-.PHONY: tools loadtest check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
+.PHONY: tools loadtest live-run check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -60,4 +60,8 @@ tools:
 ## the results into docs/benchmarks.md.
 loadtest:
 	VUS=$(or $(VUS),10) DURATION_S=$(or $(DURATION_S),30) PUBLISH=$(PUBLISH) ./loadtest/run.sh
+
+## Opt-in live run against the Claude API (your key in .env; USD 10 hard budget, policies/live.yaml).
+live-run:
+	./demo/live-run.sh
 
