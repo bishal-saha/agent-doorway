@@ -21,8 +21,8 @@ async def test_upgrade_creates_tables(database_url: str) -> None:
             version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
     finally:
         await engine.dispose()
-    assert {"tenants", "teams", "api_keys"} <= tables
-    assert version == "0001"
+    assert {"tenants", "teams", "api_keys", "usage_records"} <= tables
+    assert version == "0002"
 
 
 async def test_upgrade_is_idempotent(database_url: str) -> None:
