@@ -13,6 +13,7 @@ dependencies = [
     "fastapi>=0.115",
     "httpx2>=2.16.2",
     "jsonschema>=4.23",
+    "mcp==2.3.0",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
     "redis>=5.2",
@@ -69,3 +70,7 @@ addopts = "-m 'not integration'"
 markers = [
     "integration: needs Docker (real Postgres/Redis containers)",
 ]
+
+[tool.uv]
+# Transitive packages are held to releases at least two weeks old, like direct ones.
+constraint-dependencies = ["sse-starlette<3.7.1"]
