@@ -146,40 +146,51 @@ def _cell(value: object) -> str:
     return "-" if value in (None, (), "") else str(value)
 
 
-def _show_line(row: AuditRow) -> str:
+def _cells(row: AuditRow) -> tuple[str, ...]:
     cost = usd(row.cost_micros) if row.cost_micros is not None else "-"
     tokens = f"{row.input_tokens}/{row.output_tokens}" if row.input_tokens is not None else "-"
-    cells = (
-        f"{row.seq:>6}",
+    return (
+        str(row.seq),
         f"{row.created_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
-        f"{row.event:<16}",
-        f"{_cell(row.task_id):<20}",
-        f"{_cell(row.model or row.tool):<16}",
-        f"{_cell(row.action):<6}",
-        f"{_cell(row.status_code):>4}",
-        f"{tokens:>10}",
-        f"{cost:>10}",
-        f"{_cell(','.join(row.rules)):<24}",
+        row.event,
+        _cell(row.task_id),
+        _cell(row.model or row.tool),
+        _cell(row.action),
+        _cell(row.status_code),
+        tokens,
+        cost,
+        _cell(",".join(row.rules)),
         (row.response_sha256 or row.prompt_sha256 or "-")[:12],
     )
-    return "  ".join(cells)
 
 
-HEADER = "  ".join(
-    (
-        f"{'SEQ':>6}",
-        f"{'TIME':<20}",
-        f"{'EVENT':<16}",
-        f"{'TASK':<20}",
-        f"{'MODEL/TOOL':<16}",
-        f"{'ACTION':<6}",
-        f"{'HTTP':>4}",
-        f"{'TOKENS':>10}",
-        f"{'COST_USD':>10}",
-        f"{'RULES':<24}",
-        "SHA256",
-    )
+HEADER: tuple[str, ...] = (
+    "SEQ",
+    "TIME",
+    "EVENT",
+    "TASK",
+    "MODEL/TOOL",
+    "ACTION",
+    "HTTP",
+    "TOKENS",
+    "COST_USD",
+    "RULES",
+    "SHA256",
 )
+RIGHT = {0, 6, 7, 8}  # numbers line up on the right
+
+
+def _table(rows: list[AuditRow]) -> list[str]:
+    """Columns as wide as their widest cell, so long task ids keep the table straight."""
+    table = [HEADER, *(_cells(row) for row in rows)]
+    widths = [max(len(line[i]) for line in table) for i in range(len(HEADER))]
+    return [
+        "  ".join(
+            cell.rjust(widths[i]) if i in RIGHT else cell.ljust(widths[i])
+            for i, cell in enumerate(line)
+        ).rstrip()
+        for line in table
+    ]
 
 
 @audit_app.command("show")
@@ -198,6 +209,5 @@ def show(
             del rows[:-last]
         return rows
 
-    typer.echo(HEADER)
-    for row in run(work):
-        typer.echo(_show_line(row))
+    for line in _table(run(work)):
+        typer.echo(line)

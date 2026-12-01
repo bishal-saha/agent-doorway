@@ -163,6 +163,28 @@ docker compose exec gateway doorway usage report --tenant kestrel --by task
 docker compose exec gateway doorway usage task --tenant kestrel <task-id>
 ```
 
+## Audit log and body capture
+
+Every call leaves rows in a hash chain per tenant: who called which model or tool, what the gateway
+decided and why, tokens, cost and latency, and the **sha256 of the prompt and response, never their
+text**. The start row is written before the model is called; if the audit log can't be written,
+the call isn't made (a 503). The gateway also signs each chain's head with an Ed25519 key kept out
+of the database, so `doorway audit verify` detects an edited row and a full rewrite alike.
+Tenants can opt into keeping text (`bodies: {capture: redacted | full, retention_days}` in their
+policy); kept text expires, can be erased with `doorway bodies purge`, and erasing it never breaks
+verification. See [ADR 0009](docs/adr/0009-audit-log-and-body-capture.md).
+
+```bash
+make demo-6       # scenario 6: edit a row, then rewrite the whole chain; verify catches both
+#   PROBLEM seq 2: hash_mismatch (the row changed after it was written)
+#   PROBLEM seq 6: checkpoint_mismatch (the chain was rewritten: this row's hash differs from the signed one)
+make demo-7       # scenario 7: one ticket under capture off / redacted / full, then a purge
+#   ... card [REDACTED:card] and email me at [REDACTED:email]
+#   Purged 2 captured bodies for tenant kestrel-full.
+docker compose exec gateway doorway audit verify --tenant kestrel
+docker compose exec gateway doorway audit show --tenant kestrel --last 10
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
@@ -187,7 +209,7 @@ Design decisions are recorded in [`docs/adr/`](docs/adr/) (0003 explains the can
 5. **Tools:** tool calling through the gateway, MCP tool proxy, tool allowlists, argument validation,
    egress (SSRF) policy, timeouts, idempotency
 6. **Metering and audit:** usage records, cited prices, budgets, cost per task (6a); hash-chained
-   audit log, body capture levels (6b)
+   audit log, signed checkpoints, body capture levels with retention and purge (6b)
 7. **Observability:** OpenTelemetry traces, Prometheus metrics, Grafana dashboards
 8. **Admin API and console:** JSON admin API plus a server-rendered HTMX console
 9. **Demo and proof:** Kestrel Outfitters demo agent, scenario scripts, load test, Helm chart

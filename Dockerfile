@@ -21,6 +21,10 @@ COPY --from=build --chown=doorway:doorway /app /app
 # (docker compose cp); the gateway reloads a changed file within DOORWAY_POLICY_RELOAD_SECONDS.
 COPY --chown=doorway:doorway policies /etc/doorway/policies
 ENV DOORWAY_POLICY_DIR=/etc/doorway/policies
+# Audit signing key and checkpoints (Compose mounts named volumes here; an empty named volume
+# takes this directory's owner, so the non-root user can write to it).
+RUN mkdir -p /var/lib/doorway/keys /var/lib/doorway/checkpoints \
+    && chown -R doorway:doorway /var/lib/doorway
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER doorway
 EXPOSE 8080

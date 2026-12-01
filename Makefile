@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2 demo-3 demo-5 demo-agent demo-test
+.PHONY: check fmt test test-integration demo-2 demo-3 demo-5 demo-6 demo-7 demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -39,3 +39,9 @@ demo-agent:
 ## Scenario 5: a team reaches its monthly budget (warning header, then 402) and the cost per task.
 demo-5:
 	./demo/scenario-5-budget.sh
+
+demo-6:
+	./demo/scenario-6-tamper.sh
+
+demo-7:
+	./demo/scenario-7-bodies.sh

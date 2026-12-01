@@ -50,7 +50,16 @@ def test_check_needs_a_file() -> None:
     assert runner.invoke(app, ["policy", "check"]).exit_code != 0
 
 
-@pytest.mark.parametrize("name", ["_default.yaml", "kestrel.yaml", "kestrel-strict.yaml"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_default.yaml",
+        "kestrel.yaml",
+        "kestrel-strict.yaml",
+        "kestrel-redacted.yaml",
+        "kestrel-full.yaml",
+    ],
+)
 def test_demo_policies_are_valid(name: str) -> None:
     path = REPO / "policies" / name
     parse_policy(path.read_text(), name)
@@ -77,3 +86,14 @@ def test_demo_budgeted_team() -> None:
     team = policy.teams["budgeted"]
     assert team.budget == Budget(monthly_usd=Decimal("0.05"), warn_at=Decimal("0.5"))
     assert team.models == ("mock",)
+
+
+def test_demo_capture_levels_differ() -> None:
+    def level(name: str) -> str:
+        return parse_policy((REPO / "policies" / name).read_text(), name).bodies.capture
+
+    assert [level(f"{n}.yaml") for n in ("kestrel", "kestrel-redacted", "kestrel-full")] == [
+        "off",
+        "redacted",
+        "full",
+    ]

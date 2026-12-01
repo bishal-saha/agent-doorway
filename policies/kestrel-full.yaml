@@ -1,0 +1,11 @@
+# Scenario 7: the same shop, with body capture set to "full". Prompt and response text is
+# kept exactly as sent, byte for byte: for dev/test tenants and short investigations only.
+# Kept 30 days, then purged by the gateway; `doorway bodies purge` erases it sooner.
+version: 1
+models: ["mock"]
+bodies:
+  capture: full
+  retention_days: 30
+teams:
+  support:
+    models: ["mock"]

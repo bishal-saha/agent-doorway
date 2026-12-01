@@ -187,3 +187,15 @@ def test_keygen_if_missing(tmp_path: Path, no_keys: None) -> None:
     assert again.exit_code == 1
     kept = runner.invoke(app, ["audit", "keygen", str(path), "--if-missing"])
     assert kept.exit_code == 0 and "already exists" in kept.stdout
+
+
+def test_show_columns_line_up_with_long_task_ids(
+    monkeypatch: pytest.MonkeyPatch, no_keys: None
+) -> None:
+    rows = [dataclasses.replace(r, task_id="scenario-7-20261201T124658") for r in rows_ok()]
+    serve(monkeypatch, rows)
+    lines = runner.invoke(app, ["audit", "show", "--tenant", "acme"]).stdout.splitlines()
+    task, model = lines[0].index("TASK"), lines[0].index("MODEL/TOOL")
+    for line in lines[1:]:
+        assert line[task:].startswith("scenario-7-20261201T124658")
+        assert line[model - 2 : model] == "  "  # the next column starts in the same place

@@ -1,0 +1,11 @@
+# Scenario 7: the same shop, with body capture set to "redacted". Prompt and response text is
+# kept after PII redaction (emails, card numbers, IBANs and phone numbers masked).
+# Kept 30 days, then purged by the gateway; `doorway bodies purge` erases it sooner.
+version: 1
+models: ["mock"]
+bodies:
+  capture: redacted
+  retention_days: 30
+teams:
+  support:
+    models: ["mock"]

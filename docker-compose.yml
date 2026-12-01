@@ -28,12 +28,19 @@ services:
       timeout: 3s
       retries: 10
 
-  # One-shot: applies database migrations, then exits. The gateway starts only if it succeeded.
+  # One-shot: creates the audit signing key if there is none yet (demo only: in production the key
+  # comes from a secret manager or KMS), applies database migrations, then exits. The gateway
+  # starts only if it succeeded.
   migrate:
     build: .
-    command: ["doorway", "db", "upgrade"]
+    command:
+      - sh
+      - -c
+      - doorway audit keygen /var/lib/doorway/keys/audit.pem --if-missing && doorway db upgrade
     environment:
       <<: *database-env
+    volumes:
+      - doorway-keys:/var/lib/doorway/keys
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,6 +64,14 @@ services:
       #   docker compose cp policies/kestrel.yaml gateway:/etc/doorway/policies/kestrel.yaml
       # A bind mount (./policies) would also work, but not on Docker Desktop for folders outside
       # its file-sharing list, so the default stack doesn't rely on one.
+      # Audit (ADR 0009): signed checkpoints of each tenant's chain head, kept outside Postgres.
+      # 30 s here so the demos see one quickly; the default is 300 s.
+      DOORWAY_AUDIT_SIGNING_KEY_FILE: /var/lib/doorway/keys/audit.pem
+      DOORWAY_CHECKPOINT_DIR: /var/lib/doorway/checkpoints
+      DOORWAY_CHECKPOINT_INTERVAL_SECONDS: "30"
+    volumes:
+      - doorway-keys:/var/lib/doorway/keys:ro
+      - doorway-checkpoints:/var/lib/doorway/checkpoints
     ports:
       - "8080:8080"
     depends_on:
@@ -79,3 +94,5 @@ services:
 
 volumes:
   pgdata:
+  doorway-keys:
+  doorway-checkpoints:
