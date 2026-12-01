@@ -21,8 +21,9 @@ async def test_upgrade_creates_tables(database_url: str) -> None:
             version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
     finally:
         await engine.dispose()
-    assert {"tenants", "teams", "api_keys", "usage_records"} <= tables
-    assert version == "0002"
+    expected = {"tenants", "teams", "api_keys", "usage_records", "audit_events", "audit_heads"}
+    assert expected <= tables
+    assert version == "0003"
 
 
 async def test_upgrade_is_idempotent(database_url: str) -> None:
@@ -43,3 +44,29 @@ async def test_models_match_migrations(database_url: str) -> None:
             assert await conn.run_sync(diff) == []
     finally:
         await engine.dispose()
+
+
+def _downgrade_sync(connection: Connection, revision: str) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    from agent_doorway.db.migrate import MIGRATIONS_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR))
+    config.attributes["connection"] = connection
+    command.downgrade(config, revision)
+
+
+async def test_audit_migration_down_and_up(database_url: str) -> None:
+    await upgrade(database_url)
+    engine = make_engine(database_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(_downgrade_sync, "0002")
+        async with engine.connect() as conn:
+            tables = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
+        assert "audit_events" not in tables and "audit_heads" not in tables
+    finally:
+        await engine.dispose()
+    await upgrade(database_url)  # and back up again, triggers included
