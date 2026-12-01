@@ -1,0 +1,23 @@
+# The Helm chart: lint, then a real install into a throwaway kind cluster (ADR 0012).
+name: helm
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pinned tools (helm, kind, kubectl), checksum-verified
+        run: ./tools/fetch-tools --only helm && ./tools/fetch-tools --only kind && ./tools/fetch-tools --only kubectl
+      - name: helm lint
+        run: ./.tools/bin/helm lint --strict deploy/helm/agent-doorway
+      - name: Install into kind and check it works
+        run: ./deploy/kind/smoke.sh

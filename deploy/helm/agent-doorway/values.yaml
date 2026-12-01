@@ -1,0 +1,45 @@
+# Agent Doorway Helm values. Postgres and Redis are external; every secret comes from an existing
+# Kubernetes Secret (the chart never creates one and never takes a secret value here).
+
+image:
+  repository: agent-doorway
+  tag: dev
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+# An existing Secret with these keys: database-url, redis-url, and optionally console-secret
+# (>= 32 bytes; signs admin console sessions).
+existingSecret: agent-doorway
+
+# An existing Secret holding the audit checkpoint signing key under the key `audit.pem`
+# (`doorway audit keygen`). Empty: no checkpoints (`doorway audit verify` says a full rewrite
+# can't be detected).
+auditSigning:
+  existingSecret: ""
+  checkpointIntervalSeconds: 300
+
+# Tenant policies, as YAML text by tenant slug, mounted read-only at /etc/doorway/policies.
+# Manage them here (GitOps); `PUT .../policy` over the admin API can't write to this volume.
+policies: {}
+
+migrations:
+  enabled: true
+
+metrics:
+  enabled: false
+  port: 9464
+
+otel:
+  endpoint: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi

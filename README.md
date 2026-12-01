@@ -243,6 +243,7 @@ blocks; the audit log with a "Verify the chain" button.
 - [Policies](docs/policies.md): every field of a tenant's policy file
 - [Benchmarks](docs/benchmarks.md): the load test, how to run it, and its results
 - [Decisions](docs/adr/): one ADR per design decision
+- [Helm chart](deploy/helm/agent-doorway/README.md): installing on Kubernetes
 
 ## Development
 

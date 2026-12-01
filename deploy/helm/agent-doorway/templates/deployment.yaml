@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "doorway.fullname" . }}
+  labels: {{- include "doorway.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: {{- include "doorway.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "doorway.selector" . | nindent 8 }}
+      annotations:
+        checksum/policies: {{ include (print $.Template.BasePath "/configmap-policies.yaml") . | sha256sum }}
+    spec:
+      securityContext: {{- include "doorway.podSecurity" . | nindent 8 }}
+      containers:
+        - name: gateway
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["doorway"]
+          args: ["serve", "--host", "0.0.0.0", "--port", "8080"]
+          securityContext: {{- include "doorway.containerSecurity" . | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8080}
+            {{- if .Values.metrics.enabled }}
+            - {name: metrics, containerPort: {{ .Values.metrics.port }}}
+            {{- end }}
+          env:
+            {{- include "doorway.secretEnv" . | nindent 12 }}
+            - name: DOORWAY_CONSOLE_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret }}, key: console-secret, optional: true}
+            - {name: DOORWAY_POLICY_DIR, value: /etc/doorway/policies}
+            - {name: DOORWAY_METRICS_PORT, value: {{ ternary .Values.metrics.port 0 .Values.metrics.enabled | quote }}}
+            - {name: DOORWAY_METRICS_HOST, value: "0.0.0.0"}
+            {{- with .Values.otel.endpoint }}
+            - {name: DOORWAY_OTEL_ENDPOINT, value: {{ . | quote }}}
+            {{- end }}
+            {{- if .Values.auditSigning.existingSecret }}
+            - {name: DOORWAY_AUDIT_SIGNING_KEY_FILE, value: /var/lib/doorway/keys/audit.pem}
+            - {name: DOORWAY_CHECKPOINT_DIR, value: /var/lib/doorway/checkpoints}
+            - {name: DOORWAY_CHECKPOINT_INTERVAL_SECONDS, value: {{ .Values.auditSigning.checkpointIntervalSeconds | quote }}}
+            {{- end }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: policies, mountPath: /etc/doorway/policies, readOnly: true}
+            {{- if .Values.auditSigning.existingSecret }}
+            - {name: signing-key, mountPath: /var/lib/doorway/keys, readOnly: true}
+            - {name: checkpoints, mountPath: /var/lib/doorway/checkpoints}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - name: policies
+          configMap: {name: {{ include "doorway.fullname" . }}-policies}
+        {{- if .Values.auditSigning.existingSecret }}
+        - name: signing-key
+          secret: {secretName: {{ .Values.auditSigning.existingSecret }}, defaultMode: 0400}
+        # emptyDir: checkpoints are lost with the pod. For production, mount durable storage the
+        # database administrators can't write (ADR 0009).
+        - {name: checkpoints, emptyDir: {}}
+        {{- end }}

@@ -1,4 +1,4 @@
-.PHONY: tools loadtest live-run check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
+.PHONY: tools loadtest live-run kind-smoke check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -19,6 +19,10 @@ test:
 ## Integration tests (need Docker for Postgres/Redis containers).
 test-integration:
 	uv run pytest -m integration
+
+## Tests that need the pinned tools (helm): run `make tools` first.
+test-tools:
+	uv run pytest -m tools
 
 ## Scenario 2: one injection attempt, a standard and a strict tenant (needs `docker compose up`).
 demo-2:
@@ -64,4 +68,8 @@ loadtest:
 ## Opt-in live run against the Claude API (your key in .env; USD 10 hard budget, policies/live.yaml).
 live-run:
 	./demo/live-run.sh
+
+## Install the Helm chart into a throwaway kind cluster and check it (needs `make tools`).
+kind-smoke:
+	./deploy/kind/smoke.sh
 

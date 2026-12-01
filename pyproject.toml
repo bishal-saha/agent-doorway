@@ -71,9 +71,10 @@ files = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not integration'"
+addopts = "-m 'not integration and not tools'"
 markers = [
     "integration: needs Docker (real Postgres/Redis containers)",
+    "tools: needs the pinned dev tools in .tools/bin (make tools)",
 ]
 
 [tool.uv]

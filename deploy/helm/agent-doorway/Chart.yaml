@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agent-doorway
+description: A self-hostable control plane for AI calls (models and MCP tools). Bring your own Postgres and Redis.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
