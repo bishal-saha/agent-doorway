@@ -5,6 +5,7 @@ already in the environment needs no renaming.
 """
 
 from functools import lru_cache
+from ipaddress import ip_network
 from pathlib import Path
 from typing import Literal
 
@@ -67,6 +68,12 @@ class Settings(BaseSettings):
     # How often a policy file is re-checked for changes (hot reload), in seconds.
     policy_reload_seconds: float = Field(default=2.0, gt=0, le=300)
 
+    # Egress (phase 5b): upstream MCP servers come from tenant policies, so the gateway refuses to
+    # connect to internal and cloud-metadata addresses. These narrow, explicit exceptions let it
+    # reach named internal services, e.g. ["kestrel-mcp"] in the demo Compose stack.
+    egress_allowed_hosts: list[str] = Field(default_factory=list)
+    egress_allowed_cidrs: list[str] = Field(default_factory=list)
+
     @field_validator(
         "anthropic_api_key", "openai_api_key", "openai_base_url", "policy_dir", mode="before"
     )
@@ -74,6 +81,16 @@ class Settings(BaseSettings):
     def _empty_means_unset(cls, value: object) -> object:
         # "ANTHROPIC_API_KEY=" in a .env file means "not set", not "a key that is empty".
         return None if value == "" else value
+
+    @field_validator("egress_allowed_cidrs")
+    @classmethod
+    def _narrow_cidrs(cls, values: list[str]) -> list[str]:
+        for value in values:
+            network = ip_network(value, strict=False)  # ValueError -> a clear startup error
+            widest = 24 if network.version == 4 else 64
+            if network.prefixlen < widest:
+                raise ValueError(f"egress_allowed_cidrs entries must be /{widest} or narrower")
+        return values
 
     @field_validator("database_url")
     @classmethod
