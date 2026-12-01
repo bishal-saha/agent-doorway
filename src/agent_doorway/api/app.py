@@ -12,8 +12,10 @@ from redis.asyncio import Redis
 from starlette.routing import Route
 
 from agent_doorway import __version__
+from agent_doorway.admin.admin_keys import AdminAuthenticator, SqlAdminAuthenticator
 from agent_doorway.admin.service import SqlAuthenticator
 from agent_doorway.api import anthropic_compat, health, openai_compat
+from agent_doorway.api.admin import routes as admin_routes
 from agent_doorway.api.errors import install_error_handlers
 from agent_doorway.audit.bodies import BodyStore, SqlBodyStore, purge_loop
 from agent_doorway.audit.checkpoint import checkpoint_loop, load_signing_key
@@ -73,6 +75,7 @@ def create_app(
     bodies: BodyStore | None = None,
     tracer_provider: TracerProvider | None = None,
     metrics: Metrics | None = None,
+    admin_authenticator: AdminAuthenticator | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     # Traces: exported when DOORWAY_OTEL_ENDPOINT is set (ADR 0010); metrics on their own port.
@@ -98,6 +101,7 @@ def create_app(
         or spend is None
         or audit is None
         or bodies is None
+        or admin_authenticator is None
     ):
         # create_async_engine connects lazily, so building it here touches no network.
         engine = make_engine(settings.database_url)
@@ -114,6 +118,8 @@ def create_app(
             audit = SqlAuditLog(sessions)
         if bodies is None:
             bodies = SqlBodyStore(sessions)
+        if admin_authenticator is None:
+            admin_authenticator = SqlAdminAuthenticator(sessions)
     # Loaded once at startup: a broken price file stops the gateway rather than a request.
     prices = prices or load_prices(settings.prices_file)
     http_client = None
@@ -224,6 +230,8 @@ def create_app(
     app.state.audit = audit
     app.state.bodies = bodies
     app.state.metrics = metrics
+    app.state.admin_authenticator = admin_authenticator
+    app.state.sessions = sessions
     app.state.tracer = gateway_tracer
     install_error_handlers(app)
     app.add_middleware(
@@ -235,6 +243,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(openai_compat.router)
     app.include_router(anthropic_compat.router)
+    app.include_router(admin_routes.router)
     mcp_endpoint = McpEndpoint(StreamableHTTPASGIApp(mcp_manager))
     app.router.routes.append(
         Route("/v1/mcp/{server}", mcp_endpoint, methods=["GET", "POST", "DELETE"])

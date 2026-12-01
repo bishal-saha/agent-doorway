@@ -31,7 +31,7 @@ async def test_upgrade_creates_tables(database_url: str) -> None:
         "captured_bodies",
     }
     assert expected <= tables
-    assert version == "0004"
+    assert version == "0005"
 
 
 async def test_upgrade_is_idempotent(database_url: str) -> None:
@@ -74,7 +74,7 @@ async def test_audit_migration_down_and_up(database_url: str) -> None:
             await conn.run_sync(_downgrade_sync, "0002")
         async with engine.connect() as conn:
             tables = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
-        assert not {"audit_events", "audit_heads", "captured_bodies"} & tables
+        assert not {"audit_events", "audit_heads", "captured_bodies", "admin_keys"} & tables
     finally:
         await engine.dispose()
     await upgrade(database_url)  # and back up again, triggers included

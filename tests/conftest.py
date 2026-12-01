@@ -34,6 +34,16 @@ TEST_PRINCIPAL = Principal(
 )
 
 
+class FakeAdminAuthenticator:
+    """Admin keys for unit tests (none by default: the admin API refuses everyone)."""
+
+    def __init__(self, keys: dict[str, Any]) -> None:
+        self._keys = keys
+
+    async def authenticate(self, raw: str) -> Any:
+        return self._keys.get(raw)
+
+
 class FakeAuthenticator:
     """Stands in for SqlAuthenticator so unit tests need no database."""
 
@@ -107,6 +117,7 @@ def make_client(
         bodies: Any = None,
         tracer_provider: Any = None,
         prices: Any = None,
+        admin_authenticator: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -132,6 +143,7 @@ def make_client(
             bodies=bodies or MemoryBodyStore(audit),
             tracer_provider=tracer_provider,
             prices=prices,
+            admin_authenticator=admin_authenticator or FakeAdminAuthenticator({}),
         )
         return TestClient(app)
 

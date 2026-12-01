@@ -7,6 +7,7 @@ import uvicorn
 
 from agent_doorway import __version__
 from agent_doorway.cli import admin
+from agent_doorway.cli.admin_keys import admin_keys_app
 from agent_doorway.cli.audit import audit_app
 from agent_doorway.cli.bodies import bodies_app
 from agent_doorway.cli.common import load_settings_or_exit
@@ -22,6 +23,7 @@ app.add_typer(policy_app, name="policy")
 app.add_typer(usage_app, name="usage")
 app.add_typer(audit_app, name="audit")
 app.add_typer(bodies_app, name="bodies")
+app.add_typer(admin_keys_app, name="admin-keys")
 
 
 def _print_version(value: bool) -> None:

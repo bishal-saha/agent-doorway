@@ -93,6 +93,8 @@ def from_provider_error(exc: ProviderError) -> GatewayError:
 
 
 def error_body(path: str, kind: ErrorKind, message: str) -> dict[str, Any]:
+    if path.startswith("/admin/"):
+        return {"error": {"type": _TYPES[kind], "message": message}}  # the admin API's own shape
     if path.startswith("/v1/messages"):
         return anthropic_error_body(kind, message)
     return openai_error_body(kind, message)
