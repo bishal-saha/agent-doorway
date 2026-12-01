@@ -20,3 +20,7 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Phase 9: dev tools (make tools) and local run results (make loadtest / live-run)
+.tools/
+results/

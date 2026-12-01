@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Download the dev tools in tools/tools.toml into .tools/bin/, verified by sha256.
+
+    tools/fetch-tools            # all of them
+    tools/fetch-tools --only k6  # one
+
+A file whose sha256 differs from the pinned one is deleted and the command exits 1. A tool already
+present with the right hash is not downloaded again. Archives are unpacked to the one named binary
+(nothing else is extracted, and no path can leave .tools/). Stdlib only, so it runs before any setup.
+"""
+
+import argparse
+import hashlib
+import io
+import sys
+import tarfile
+import tomllib
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import IO
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class ChecksumMismatch(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    version: str
+    url: str
+    sha256: str
+    published: date
+    member: str | None = None  # the binary's path inside a .tar.gz; None for a plain binary
+
+
+@dataclass(frozen=True)
+class Manifest:
+    checked: date
+    tools: dict[str, Tool]
+
+
+def load_manifest(path: Path) -> Manifest:
+    data = tomllib.loads(path.read_text())
+    tools = {
+        name: Tool(
+            name=name,
+            version=entry["version"],
+            url=entry["url"],
+            sha256=entry["sha256"],
+            published=entry["published"],
+            member=entry.get("member"),
+        )
+        for name, entry in data["tools"].items()
+    }
+    return Manifest(checked=data["checked"], tools=tools)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _urlopen(url: str) -> IO[bytes]:
+    return urllib.request.urlopen(url, timeout=120)  # noqa: S310 - https URLs from the manifest
+
+
+def fetch(tool: Tool, root: Path, opener: Callable[[str], IO[bytes]] = _urlopen) -> Path:
+    """The verified binary at ``root/bin/<name>`` (downloaded only when missing or different)."""
+    target = root / "bin" / tool.name
+    marker = root / "checksums" / tool.name  # outside bin/: only binaries on PATH
+    if target.exists() and marker.exists() and marker.read_text().strip() == tool.sha256:
+        return target
+    with opener(tool.url) as response:
+        payload = response.read()
+    if _sha256(payload) != tool.sha256:
+        raise ChecksumMismatch(f"{tool.name} {tool.version}: sha256 does not match the pinned one")
+    if tool.member is not None:
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
+            member = archive.getmember(tool.member)  # only this one, by exact name
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                raise ChecksumMismatch(f"{tool.name}: {tool.member} is not a file")
+            binary = extracted.read()
+    else:
+        binary = payload
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".part")
+    temporary.write_bytes(binary)
+    temporary.chmod(0o755)
+    temporary.replace(target)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(tool.sha256 + "\n")
+    return target
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--only", help="fetch one tool")
+    args = parser.parse_args()
+    manifest = load_manifest(ROOT / "tools" / "tools.toml")
+    names = [args.only] if args.only else list(manifest.tools)
+    for name in names:
+        tool = manifest.tools[name]
+        try:
+            path = fetch(tool, ROOT / ".tools")
+        except ChecksumMismatch as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(f"{name} {tool.version} -> {path.relative_to(ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

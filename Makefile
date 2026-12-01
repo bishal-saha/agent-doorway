@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
+.PHONY: tools check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -51,3 +51,8 @@ demo-6:
 
 demo-7:
 	./demo/scenario-7-bodies.sh
+
+## Pinned, checksum-verified dev tools (helm, kind, kubectl, k6, asciinema, agg) in .tools/bin.
+tools:
+	./tools/fetch-tools
+

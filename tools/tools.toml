@@ -1,0 +1,43 @@
+# Dev tools for phase 9 (load test, Helm/kind, GIF), pinned and verified by `tools/fetch-tools`.
+# Each entry was read on `checked` from the project's own release page; sha256 from its own
+# checksum file (helm .sha256sum, kind .sha256sum, kubectl .sha256, k6 checksums.txt) or, where the
+# project publishes none (asciinema, agg), from GitHub's release asset digest. linux-amd64 only.
+checked = 2026-12-01
+
+[tools.helm]
+version = "v4.3.2"
+published = 2026-11-13
+url = "https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz"
+sha256 = "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983"
+member = "linux-amd64/helm"
+
+[tools.kind]
+version = "v0.33.0"
+published = 2026-08-26
+url = "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64"
+sha256 = "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
+
+[tools.kubectl]
+version = "v1.37.2"
+published = 2026-10-28
+url = "https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl"
+sha256 = "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"
+
+[tools.k6]
+version = "v1.8.3"
+published = 2026-11-13
+url = "https://github.com/grafana/k6/releases/download/v1.8.3/k6-v1.8.3-linux-amd64.tar.gz"
+sha256 = "c4f9525c6fbd544a27e9bd72edbb318627ecdb16a4b9cd0ffd8b6ea1006bd8a3"
+member = "k6-v1.8.3-linux-amd64/k6"
+
+[tools.asciinema]
+version = "v3.2.1"
+published = 2026-06-16
+url = "https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-x86_64-unknown-linux-gnu"
+sha256 = "1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20"
+
+[tools.agg]
+version = "v1.9.0"
+published = 2026-05-29
+url = "https://github.com/asciinema/agg/releases/download/v1.9.0/agg-x86_64-unknown-linux-gnu"
+sha256 = "f111e315cd71056b116302342553dd765b7297579ed511f111d0cedb442aeda6"
