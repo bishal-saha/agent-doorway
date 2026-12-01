@@ -18,6 +18,7 @@ from agent_doorway.api.errors import (
     from_provider_error,
     refuse_unsupported,
 )
+from agent_doorway.api.output import OutputBlocked, check_response, checked_stream
 from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
@@ -266,6 +267,10 @@ async def stream_body(
         error = from_provider_error(exc)
         yield sse(anthropic_error_body(error.kind, error.message), event="error")
         return
+    except OutputBlocked as blocked:
+        # A tool call failed its output check: same in-stream error, no normal terminator.
+        yield sse(anthropic_error_body(blocked.error.kind, blocked.error.message), event="error")
+        return
     finally:
         await events.aclose()
     if end is None:
@@ -291,12 +296,14 @@ async def messages(
     message_id = f"msg_{uuid.uuid4().hex}"
     if body.stream:
         events, served = await dispatcher.stream(canonical)
+        events = checked_stream(request, principal, canonical, events)
         return StreamingResponse(
             stream_body(events, message_id, served.model),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
+    check_response(request, principal, canonical, response)
     return JSONResponse(
         message_body(message_id, response), headers={**served_headers(served), **policy_headers}
     )

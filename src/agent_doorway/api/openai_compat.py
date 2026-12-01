@@ -19,6 +19,7 @@ from agent_doorway.api.errors import (
     openai_error_body,
     refuse_unsupported,
 )
+from agent_doorway.api.output import OutputBlocked, check_response, checked_stream
 from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
@@ -326,6 +327,10 @@ async def stream_body(
         error = from_provider_error(exc)
         yield sse(openai_error_body(error.kind, error.message))
         return
+    except OutputBlocked as blocked:
+        # A tool call failed its output check: same in-stream error, no normal terminator.
+        yield sse(openai_error_body(blocked.error.kind, blocked.error.message))
+        return
     finally:
         await events.aclose()
     if end is None:
@@ -348,6 +353,7 @@ async def chat_completions(
     completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     if body.stream:
         events, served = await dispatcher.stream(canonical)
+        events = checked_stream(request, principal, canonical, events)
         include_usage = body.stream_options is not None and body.stream_options.include_usage
         return StreamingResponse(
             stream_body(events, completion_id, created, served.model, include_usage),
@@ -355,5 +361,6 @@ async def chat_completions(
             headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
+    check_response(request, principal, canonical, response)
     body_out = completion_body(completion_id, created, response)
     return JSONResponse(body_out, headers={**served_headers(served), **policy_headers})
