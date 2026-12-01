@@ -50,3 +50,5 @@ set +e
 doorway audit verify --tenant "$TENANT" 2>&1 | sed 's/^/  /'
 echo "  exit code: ${PIPESTATUS[0]}"
 set -e
+
+echo "Grafana: none. The audit log is checked by doorway audit verify, not by a dashboard."

@@ -38,3 +38,5 @@ doorway audit checkpoint --tenant kestrel-full | sed 's/^/  /'
 doorway bodies purge --tenant kestrel-full --task-id "$TASK" | sed 's/^/  /'
 doorway bodies show --tenant kestrel-full --task-id "$TASK" | sed 's/^/  /'
 doorway audit verify --tenant kestrel-full 2>&1 | sed 's/^/  /'
+
+echo "Grafana: none. Captured bodies are never metrics; doorway bodies show is the only view."

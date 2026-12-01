@@ -1,0 +1,190 @@
+{
+  "uid": "doorway-spend-safety",
+  "title": "Spend & Safety",
+  "description": "What tenants spend, and what the policy blocked or flagged.",
+  "tags": [
+    "agent-doorway"
+  ],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Cost (USD) by tenant and team (last hour)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Micro-dollars / 1,000,000. Priced calls only; per-task cost is `doorway usage task`.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tenant, team) (increase(doorway_cost_micros_total[1h])) / 1e6",
+          "legendFormat": "{{tenant}}/{{team}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Cost (USD) by model (last hour)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (increase(doorway_cost_micros_total[1h])) / 1e6",
+          "legendFormat": "{{model}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Tokens per second, in and out",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (rate(doorway_tokens_total[5m]))",
+          "legendFormat": "{{direction}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Budget warnings by team (last hour)",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tenant, team) (increase(doorway_budget_warnings_total[1h]))",
+          "legendFormat": "{{tenant}}/{{team}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Policy blocks and flags by rule (last hour)",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (action, rule) (increase(doorway_policy_decisions_total[1h]))",
+          "legendFormat": "{{action}} {{rule}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Tool calls by outcome (last hour)",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (server, action) (increase(doorway_tool_calls_total[1h]))",
+          "legendFormat": "{{server}} {{action}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "4xx responses per tenant (last hour)",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Refusals (policy, budget) and client errors; tenant \"none\" is before authentication.",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tenant) (increase(doorway_requests_total{status_class=\"4xx\"}[1h]))",
+          "legendFormat": "{{tenant}}"
+        }
+      ]
+    }
+  ]
+}

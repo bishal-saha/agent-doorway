@@ -78,3 +78,5 @@ rm -f "$POLICY"
 sleep 3  # the gateway re-reads policy files every 2 s
 LAB=$(key_for kestrel-lab ops)
 mcp "$LAB" internal tools/call '{"name": "anything", "arguments": {}}'
+
+echo "Grafana: Spend & Safety -> Tool calls by outcome (http://localhost:3000/d/doorway-spend-safety?viewPanel=6)"

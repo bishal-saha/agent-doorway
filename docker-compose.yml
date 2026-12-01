@@ -55,7 +55,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DOORWAY_OPENAI_BASE_URL: ${DOORWAY_OPENAI_BASE_URL:-}
-      DOORWAY_MODEL_ROUTES: ${DOORWAY_MODEL_ROUTES:-{}}
+      # Scenario 4's alias: a target that always fails (mock fault injection), then the mock.
+      DOORWAY_MODEL_ROUTES: '${DOORWAY_MODEL_ROUTES:-{"steady": ["mock-error-503", "mock"]}}'
       # The demo MCP servers live on the Compose network, an internal address the egress policy
       # refuses by default. Exceptions are per tenant and port: only the two Kestrel demo tenants
       # may reach kestrel-mcp:8000 (ADR 0007).

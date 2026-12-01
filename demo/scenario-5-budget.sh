@@ -55,3 +55,5 @@ echo "== usage this month by task, team kestrel/budgeted"
 doorway usage report --tenant kestrel --team budgeted --by task --since "$(date -u +%Y-%m-01)"
 echo "== what this run's task cost"
 doorway usage task --tenant kestrel "$TASK"
+
+echo "Grafana: Spend & Safety -> Budget warnings by team (http://localhost:3000/d/doorway-spend-safety?viewPanel=4) and Cost by tenant and team (http://localhost:3000/d/doorway-spend-safety?viewPanel=1)"

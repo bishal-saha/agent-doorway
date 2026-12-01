@@ -16,3 +16,5 @@ DOORWAY_SUPPORT_KEY=$(key_for support)
 DOORWAY_FINANCE_KEY=$(key_for finance)
 KESTREL_ORDER=$(docker compose exec -T kestrel-mcp python -c "from kestrel_mcp.orders import demo_order_ids; print(demo_order_ids()[0])")
 uv run python demo/kestrel_agent.py
+
+echo "Grafana: Ops -> Recent traces (http://localhost:3000/d/doorway-ops?viewPanel=10); cost per task is not a panel (a task id is not a metric label): doorway usage task --tenant kestrel <task-id>"

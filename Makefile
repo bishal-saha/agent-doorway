@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2 demo-3 demo-5 demo-6 demo-7 demo-agent demo-test
+.PHONY: check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -37,6 +37,9 @@ demo-agent:
 	./demo/kestrel-agent.sh
 
 ## Scenario 5: a team reaches its monthly budget (warning header, then 402) and the cost per task.
+demo-4:
+	./demo/scenario-4-outage.sh
+
 demo-5:
 	./demo/scenario-5-budget.sh
 

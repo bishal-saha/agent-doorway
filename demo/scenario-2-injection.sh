@@ -41,3 +41,5 @@ for tenant in kestrel kestrel-strict; do
   send "$key" "$ATTACK"
   echo
 done
+
+echo "Grafana: Spend & Safety -> Policy blocks and flags by rule (http://localhost:3000/d/doorway-spend-safety?viewPanel=5)"

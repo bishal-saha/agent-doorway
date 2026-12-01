@@ -185,6 +185,23 @@ docker compose exec gateway doorway audit verify --tenant kestrel
 docker compose exec gateway doorway audit show --tenant kestrel --last 10
 ```
 
+## Observability
+
+Every request is traced (OpenTelemetry, exported to Tempo): the request, each provider attempt
+(retries, fallbacks, breaker skips) and each MCP tool call, with GenAI attribute names from the
+OpenTelemetry conventions. Send a W3C `traceparent` and the gateway continues your trace; responses
+carry `X-Doorway-Trace-Id`. Prometheus metrics cover traffic, latency, providers, breakers, tokens,
+cost, policy decisions, tool calls and audit or usage write failures, on their own port. Two Grafana
+dashboards, **Ops** and **Spend & Safety**, are provisioned. Telemetry never carries prompt text,
+arguments or keys, and its labels never take client-chosen values. See
+[ADR 0010](docs/adr/0010-observability.md).
+
+```bash
+make demo-agent   # one agent ticket = one trace: gateway -> provider -> tool
+make demo-4       # scenario 4: a failing target, fallbacks, then its breaker opens
+# Grafana (read-only, local): http://localhost:3000 -> dashboards "Ops" and "Spend & Safety"
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
@@ -210,7 +227,7 @@ Design decisions are recorded in [`docs/adr/`](docs/adr/) (0003 explains the can
    egress (SSRF) policy, timeouts, idempotency
 6. **Metering and audit:** usage records, cited prices, budgets, cost per task (6a); hash-chained
    audit log, signed checkpoints, body capture levels with retention and purge (6b)
-7. **Observability:** OpenTelemetry traces, Prometheus metrics, Grafana dashboards
+7. **Observability:** OpenTelemetry traces (gateway -> provider -> tool), Prometheus metrics, Ops and Spend & Safety dashboards
 8. **Admin API and console:** JSON admin API plus a server-rendered HTMX console
 9. **Demo and proof:** Kestrel Outfitters demo agent, scenario scripts, load test, Helm chart
 10. **Write-up**
