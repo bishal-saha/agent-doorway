@@ -1,0 +1,13 @@
+<table>
+  <thead><tr><th>Seq</th><th>Time (UTC)</th><th>Event</th><th>Task</th><th>Model / tool</th><th>Action</th><th>HTTP</th><th>Rules</th><th>SHA-256</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.seq }}</td><td>{{ r.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</td><td>{{ r.event }}</td>
+        <td>{{ r.task_id or "-" }}</td><td>{{ r.model or r.tool or "-" }}</td><td>{{ r.action or "-" }}</td>
+        <td>{{ r.status_code or "-" }}</td><td>{{ r.rules | join(", ") or "-" }}</td>
+        <td><code>{{ (r.response_sha256 or r.prompt_sha256) | short }}</code></td></tr>
+  {% else %}
+    <tr><td colspan="9">Nothing recorded.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

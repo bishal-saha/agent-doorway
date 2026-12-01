@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Budgets · {{ tenant }}{% endblock %}
+{% block content %}
+<h1>Budgets <small>{{ tenant }}, {{ month }} (UTC)</small></h1>
+{% include "tenant_nav.html" %}
+<table>
+  <thead><tr><th>Team</th><th>Monthly (USD)</th><th>Warn at</th><th>Spent (USD)</th><th>Used</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.team }}</td><td>{{ r.monthly_usd }}</td><td>{{ r.warn_at }}</td><td>{{ r.spent_usd }}</td>
+        <td><progress value="{{ [r.used_pct, 100] | min }}" max="100"></progress> {{ r.used_pct }} %</td></tr>
+  {% else %}
+    <tr><td colspan="5">No team of this tenant has a budget.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,11 @@
+<article>
+  <p><strong>{% if result.tampered %}TAMPERED{% else %}OK{% endif %}</strong>:
+     {{ result.report.rows }} rows, head seq {{ result.report.head_seq }}.
+     {% if result.checkpoints_checked %}Checkpoints: {{ result.checkpoints }}, latest at seq {{ result.latest_checkpoint }}.
+     {% elif result.checkpoints %}{{ result.checkpoints }} checkpoint(s) NOT checked (no public key).
+     {% else %}No signed checkpoints: a full rewrite can't be detected.{% endif %}</p>
+  {% if result.problems %}
+  <ul>{% for p in result.problems %}<li>seq {{ p.seq }}: {{ p.kind }} ({{ p.detail }})</li>{% endfor %}</ul>
+  {% endif %}
+  {% if result.report.unfinished %}<p>{{ result.report.unfinished | length }} unfinished call(s).</p>{% endif %}
+</article>

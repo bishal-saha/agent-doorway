@@ -43,6 +43,9 @@ class FakeAdminAuthenticator:
     async def authenticate(self, raw: str) -> Any:
         return self._keys.get(raw)
 
+    async def by_id(self, key_id: Any) -> Any:
+        return next((a for a in self._keys.values() if a.id == key_id), None)
+
 
 class FakeAuthenticator:
     """Stands in for SqlAuthenticator so unit tests need no database."""

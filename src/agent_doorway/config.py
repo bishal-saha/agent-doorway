@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     # Loopback by default (like `doorway serve`): the labels name tenants and teams.
     metrics_host: str = "127.0.0.1"
 
+    # Console (phase 8): the key that signs session cookies. Unset: a random key per process, so
+    # sessions end when the gateway restarts (set it when running more than one replica).
+    console_secret: SecretStr | None = None
+    # Add the Secure flag to the session cookie (set it when the console is served over HTTPS).
+    console_secure_cookie: bool = False
+
     @field_validator(
         "anthropic_api_key",
         "openai_api_key",

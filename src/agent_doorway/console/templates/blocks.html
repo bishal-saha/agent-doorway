@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Recent blocks · {{ tenant }}{% endblock %}
+{% block content %}
+<h1>Recent blocks <small>{{ tenant }}</small></h1>
+{% include "tenant_nav.html" %}
+<p><small>Refusals and blocked answers, newest first (from the audit log).</small></p>
+{% include "audit_rows.html" %}
+{% endblock %}

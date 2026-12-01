@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Audit log · {{ tenant }}{% endblock %}
+{% block content %}
+<h1>Audit log <small>{{ tenant }}</small></h1>
+{% include "tenant_nav.html" %}
+<p>
+  <button hx-get="/console/tenants/{{ tenant }}/audit/verify" hx-target="#verify" hx-swap="innerHTML">Verify the chain</button>
+</p>
+<div id="verify"></div>
+<p><small>The latest 50 rows, newest first. Rows hold hashes and metadata, never text.</small></p>
+{% include "audit_rows.html" %}
+{% endblock %}

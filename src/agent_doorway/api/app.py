@@ -1,11 +1,14 @@
 """Application factory. Everything the app needs is passed in, so tests can swap any part."""
 
+import secrets
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 import anyio
 import httpx2
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
 from opentelemetry.sdk.trace import TracerProvider
 from redis.asyncio import Redis
@@ -22,6 +25,8 @@ from agent_doorway.audit.checkpoint import checkpoint_loop, load_signing_key
 from agent_doorway.audit.log import AuditLog, SqlAuditLog
 from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
+from agent_doorway.console import routes as console_routes
+from agent_doorway.console.headers import ConsoleHeaders
 from agent_doorway.db.engine import make_engine, make_sessionmaker
 from agent_doorway.egress.transport import TenantClients
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
@@ -56,6 +61,9 @@ from agent_doorway.telemetry.setup import tracer
 from agent_doorway.telemetry.setup import tracer_provider as build_tracer_provider
 
 REDIS_TIMEOUT = 1.0  # seconds, for the breaker/rate-limit Redis connection
+
+
+CONSOLE_STATIC = Path(__file__).parent.parent / "console" / "static"
 
 
 def create_app(
@@ -232,8 +240,13 @@ def create_app(
     app.state.metrics = metrics
     app.state.admin_authenticator = admin_authenticator
     app.state.sessions = sessions
+    secret = settings.console_secret
+    app.state.console_secret = (
+        secret.get_secret_value().encode() if secret is not None else secrets.token_bytes(32)
+    )
     app.state.tracer = gateway_tracer
     install_error_handlers(app)
+    app.add_middleware(ConsoleHeaders)
     app.add_middleware(
         TelemetryMiddleware,
         tracer=gateway_tracer,
@@ -244,6 +257,8 @@ def create_app(
     app.include_router(openai_compat.router)
     app.include_router(anthropic_compat.router)
     app.include_router(admin_routes.router)
+    app.include_router(console_routes.router)
+    app.mount("/console/static", StaticFiles(directory=CONSOLE_STATIC), name="console-static")
     mcp_endpoint = McpEndpoint(StreamableHTTPASGIApp(mcp_manager))
     app.router.routes.append(
         Route("/v1/mcp/{server}", mcp_endpoint, methods=["GET", "POST", "DELETE"])

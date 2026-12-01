@@ -41,6 +41,10 @@ class AdminKeyInfo:
 class AdminAuthenticator(Protocol):
     async def authenticate(self, raw: str) -> AdminPrincipal | None: ...
 
+    async def by_id(self, key_id: uuid.UUID) -> AdminPrincipal | None:
+        """The key behind a console session, while it is not revoked."""
+        ...
+
 
 async def create_admin_key(session: AsyncSession, name: str) -> CreatedAdminKey:
     new = generate_admin_key()

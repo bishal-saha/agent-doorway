@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
+  <title>{% block title %}Agent Doorway{% endblock %} · Agent Doorway console</title>
+  <link rel="stylesheet" href="/console/static/pico.classless.min.css">
+  <script src="/console/static/htmx.min.js" defer></script>
+</head>
+<body>
+  <header>
+    <nav>
+      <ul><li><strong>Agent Doorway</strong></li></ul>
+      {% if admin %}
+      <ul>
+        <li><a href="/console/">Tenants</a></li>
+        <li><small>{{ admin.name }} ({{ admin.prefix }})</small></li>
+        <li><form method="post" action="/console/logout"><button type="submit">Log out</button></form></li>
+      </ul>
+      {% endif %}
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer><small>Read-only console. Changes go through the admin API or the CLI.</small></footer>
+</body>
+</html>

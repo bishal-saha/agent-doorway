@@ -1,0 +1,11 @@
+<table>
+  <thead><tr><th>Team</th><th>Calls</th><th>Incomplete</th><th>Input</th><th>Output</th><th>Unpriced</th><th>Cost (USD)</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.key }}</td><td>{{ r.calls }}</td><td>{{ r.incomplete }}</td><td>{{ r.input_tokens }}</td>
+        <td>{{ r.output_tokens }}</td><td>{{ r.unpriced_calls }}</td><td>{{ r.cost_micros | usd }}</td></tr>
+  {% else %}
+    <tr><td colspan="7">No calls this month.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

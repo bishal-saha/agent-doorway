@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Usage · {{ tenant }}{% endblock %}
+{% block content %}
+<h1>Usage this month <small>{{ tenant }}</small></h1>
+{% include "tenant_nav.html" %}
+<p><small>Refreshes every 10 s. Cost per task: <code>doorway usage task</code>.</small></p>
+<div hx-get="/console/tenants/{{ tenant }}/usage/live" hx-trigger="every 10s" hx-swap="innerHTML">
+{% include "usage_fragment.html" %}
+</div>
+{% endblock %}

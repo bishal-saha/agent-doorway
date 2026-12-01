@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Tenants{% endblock %}
+{% block content %}
+<h1>Tenants</h1>
+<table>
+  <thead><tr><th>Slug</th><th>Name</th></tr></thead>
+  <tbody>
+  {% for t in tenants %}
+    <tr><td><a href="/console/tenants/{{ t.slug }}">{{ t.slug }}</a></td><td>{{ t.name }}</td></tr>
+  {% else %}
+    <tr><td colspan="2">No tenants yet (<code>doorway tenants create</code>).</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
