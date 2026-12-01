@@ -146,6 +146,23 @@ make demo-agent   # a Kestrel agent: model (mock) and tools, all through the gat
 #    refund ledger: 0 -> 1 (one refund, not two)
 ```
 
+## Usage, cost and budgets
+
+Every model call leaves a usage record: tenant, team, key, model, tokens and cost. Prices come from
+a versioned price table in which every real price cites the provider's pricing page and the date
+it was read. Money is exact: integer micro-dollars, never a float. Send `X-Task-Id` to group the
+calls of one task; JSON responses carry `X-Doorway-Cost`. A team can have a monthly budget in its
+policy (`budget: {monthly_usd, warn_at}`): near it, responses carry `X-Doorway-Budget: warning`;
+at it, calls are refused with a 402. See [ADR 0008](docs/adr/0008-metering-and-budgets.md).
+
+```bash
+make demo-5       # scenario 5: the budgeted team gets a warning, then a 402; cost per task
+#   call 3: HTTP 200  cost $0.018000  budget warning; used=72%
+#   call 4: HTTP 402  Team kestrel/budgeted has used its monthly budget of $0.05.
+docker compose exec gateway doorway usage report --tenant kestrel --by task
+docker compose exec gateway doorway usage task --tenant kestrel <task-id>
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
@@ -169,7 +186,8 @@ Design decisions are recorded in [`docs/adr/`](docs/adr/) (0003 explains the can
 4. **Policy and guardrails:** per-tenant YAML policies, model lists per team, injection and PII checks
 5. **Tools:** tool calling through the gateway, MCP tool proxy, tool allowlists, argument validation,
    egress (SSRF) policy, timeouts, idempotency
-6. **Metering and audit:** budgets, cost per task, hash-chained audit log, body capture levels
+6. **Metering and audit:** usage records, cited prices, budgets, cost per task (6a); hash-chained
+   audit log, body capture levels (6b)
 7. **Observability:** OpenTelemetry traces, Prometheus metrics, Grafana dashboards
 8. **Admin API and console:** JSON admin API plus a server-rendered HTMX console
 9. **Demo and proof:** Kestrel Outfitters demo agent, scenario scripts, load test, Helm chart

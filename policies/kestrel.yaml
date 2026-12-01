@@ -15,6 +15,11 @@ teams:
   finance:
     models: ["mock"]
     tools: ["refunds.*"] # may issue refunds; support may only look them up
+  budgeted: # scenario 5: a monthly budget (USD, calendar month in UTC)
+    models: ["mock"]
+    budget:
+      monthly_usd: 0.05 # at the mock's demo prices: about three calls
+      warn_at: 0.5 # X-Doorway-Budget warning from 50 % used
 mcp_servers: # upstream MCP servers, reached through /v1/mcp/<name> (phase 5)
   orders:
     url: http://kestrel-mcp:8000/orders/mcp

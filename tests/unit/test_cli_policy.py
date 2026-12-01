@@ -64,3 +64,16 @@ def test_demo_policies_differ_where_the_demo_needs_it() -> None:
     assert standard.guardrails.level == "standard"
     assert strict.guardrails.level == "strict"
     assert standard.pii.redact and strict.pii.redact
+
+
+def test_demo_budgeted_team() -> None:
+    # Scenario 5: one mock call costs $0.018 at the demo prices, so calls 1-2 pass, call 3 warns
+    # (72 %) and call 4 is refused. Must match demo/scenario-5-budget.sh.
+    from decimal import Decimal
+
+    from agent_doorway.policy.model import Budget
+
+    policy = parse_policy((REPO / "policies" / "kestrel.yaml").read_text(), "kestrel.yaml")
+    team = policy.teams["budgeted"]
+    assert team.budget == Budget(monthly_usd=Decimal("0.05"), warn_at=Decimal("0.5"))
+    assert team.models == ("mock",)

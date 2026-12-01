@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2 demo-3 demo-agent demo-test
+.PHONY: check fmt test test-integration demo-2 demo-3 demo-5 demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -35,3 +35,7 @@ demo-3:
 ## A small Kestrel agent: chat model (mock) + MCP tools, all through the gateway.
 demo-agent:
 	./demo/kestrel-agent.sh
+
+## Scenario 5: a team reaches its monthly budget (warning header, then 402) and the cost per task.
+demo-5:
+	./demo/scenario-5-budget.sh
