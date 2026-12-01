@@ -76,3 +76,50 @@ async def test_openai_sdk_disallowed_model_raises_permission_denied(
             model="mock",
             messages=MESSAGES,  # type: ignore[arg-type]
         )
+
+
+async def test_openai_sdk_tool_round_trip(http_client: httpx2.AsyncClient, test_key: str) -> None:
+    client = sdk(http_client, test_key)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "orders__lookup",
+                "description": "Find an order",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"order_id": {"type": "string"}},
+                    "required": ["order_id"],
+                },
+            },
+        }
+    ]
+    ask = {"role": "user", "content": '/tool orders__lookup {"order_id": "KO-1"}'}
+    first = await client.chat.completions.create(
+        model="mock",
+        messages=[ask],  # type: ignore[list-item]
+        tools=tools,  # type: ignore[arg-type]
+    )
+    assert first.choices[0].finish_reason == "tool_calls"
+    call = first.choices[0].message.tool_calls[0]  # type: ignore[index]
+    assert call.function.name == "orders__lookup"  # type: ignore[union-attr]
+    assert call.function.arguments == '{"order_id":"KO-1"}'  # type: ignore[union-attr]
+    second = await client.chat.completions.create(
+        model="mock",
+        messages=[  # type: ignore[list-item]
+            ask,
+            first.choices[0].message.model_dump(exclude_none=True),
+            {"role": "tool", "tool_call_id": call.id, "content": "shipped on Monday"},
+        ],
+        tools=tools,  # type: ignore[arg-type]
+    )
+    assert second.choices[0].message.content == "Mock reply to tool results: shipped on Monday"
+    streamed = await client.chat.completions.create(
+        model="mock",
+        messages=[ask],  # type: ignore[list-item]
+        tools=tools,  # type: ignore[arg-type]
+        stream=True,
+    )
+    deltas = [chunk.choices[0].delta async for chunk in streamed if chunk.choices]
+    names = [d.tool_calls[0].function.name for d in deltas if d.tool_calls]  # type: ignore[union-attr]
+    assert names == ["orders__lookup"]

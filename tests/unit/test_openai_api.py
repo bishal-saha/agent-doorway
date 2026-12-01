@@ -88,12 +88,13 @@ def test_unknown_model_404(client: TestClient, auth_headers: dict[str, str]) -> 
 @pytest.mark.parametrize(
     "extra",
     [
-        {"tools": [{"type": "function", "function": {"name": "refund"}}]},
         {"functions": [{"name": "refund"}]},
         {"n": 2},
     ],
 )
-def test_tools_rejected(client: TestClient, auth_headers: dict[str, str], extra: Any) -> None:
+def test_legacy_functions_and_n_rejected(
+    client: TestClient, auth_headers: dict[str, str], extra: Any
+) -> None:
     response = post(client, auth_headers, **extra)
     assert response.status_code == 400
     assert response.json()["error"]["type"] == "invalid_request_error"
@@ -136,7 +137,7 @@ def test_provider_error_mapped(
     [
         {"response_format": {"type": "json_object"}},
         {"stop": ["\n"]},
-        {"tool_choice": "auto"},
+        {"function_call": "auto"},
         {"top_p": 0.5},
         {"logprobs": True},
     ],

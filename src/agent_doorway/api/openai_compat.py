@@ -7,6 +7,7 @@ the gateway (``base_url=".../v1"``) with a tenant key and it works unchanged.
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -14,7 +15,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_doorway.api.errors import (
-    GatewayError,
     from_provider_error,
     openai_error_body,
     refuse_unsupported,
@@ -22,6 +22,14 @@ from agent_doorway.api.errors import (
 from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
+from agent_doorway.api.tool_wire import (
+    EMPTY_OBJECT_SCHEMA,
+    bad_request,
+    check_input_schema,
+    compact_json,
+    parse_arguments,
+    validate_tool_name,
+)
 from agent_doorway.auth.principal import Principal
 from agent_doorway.providers.base import (
     ChatRequest,
@@ -32,6 +40,11 @@ from agent_doorway.providers.base import (
     StreamEnd,
     StreamEvent,
     TextDelta,
+    ToolCall,
+    ToolCallEvent,
+    ToolChoice,
+    ToolDef,
+    ToolResult,
     Usage,
 )
 from agent_doorway.reliability.dispatch import Dispatcher
@@ -46,14 +59,50 @@ class TextPart(BaseModel):
     text: str
 
 
+class ToolCallFunction(BaseModel):
+    name: str
+    arguments: str  # a JSON object, as a string
+
+
+class OpenAIToolCall(BaseModel):
+    id: str
+    type: Literal["function"] = "function"
+    function: ToolCallFunction
+
+
 class OpenAIMessage(BaseModel):
-    role: Literal["system", "developer", "user", "assistant"]
-    content: str | list[TextPart]
+    role: Literal["system", "developer", "user", "assistant", "tool"]
+    # None is allowed for an assistant message that only calls tools.
+    content: str | list[TextPart] | None = None
+    tool_calls: list[OpenAIToolCall] | None = None  # assistant messages
+    tool_call_id: str | None = None  # "tool" messages: which call this is the result of
 
     def text(self) -> str:
+        if self.content is None:
+            return ""
         if isinstance(self.content, str):
             return self.content
         return "".join(part.text for part in self.content)
+
+
+class ToolFunction(BaseModel):
+    name: str
+    description: str | None = None
+    parameters: dict[str, Any] | None = None
+
+
+class OpenAITool(BaseModel):
+    type: Literal["function"]
+    function: ToolFunction
+
+
+class FunctionName(BaseModel):
+    name: str
+
+
+class NamedToolChoice(BaseModel):
+    type: Literal["function"]
+    function: FunctionName
 
 
 class StreamOptions(BaseModel):
@@ -64,9 +113,7 @@ class StreamOptions(BaseModel):
 UNSUPPORTED = (
     "response_format",
     "stop",
-    "tool_choice",
     "function_call",
-    "parallel_tool_calls",
     "top_p",
     "logprobs",
     "top_logprobs",
@@ -89,8 +136,10 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     stream_options: StreamOptions | None = None
     n: int = 1
-    # Accepted only so we can refuse them clearly: silently dropping tools would be worse.
-    tools: list[Any] | None = None
+    tools: list[OpenAITool] | None = None
+    tool_choice: Literal["auto", "none", "required"] | NamedToolChoice | None = None
+    parallel_tool_calls: bool | None = None
+    # The legacy predecessor of `tools`: accepted only so it can be refused clearly.
     functions: list[Any] | None = None
 
 
@@ -98,31 +147,111 @@ FINISH_REASONS: dict[StopReason, str] = {
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
+    "tool_use": "tool_calls",
+}
+
+CHOICES: dict[str, ToolChoice] = {
+    "auto": ToolChoice("auto"),
+    "none": ToolChoice("none"),
+    "required": ToolChoice("any"),
 }
 
 
+def _tool(index: int, tool: OpenAITool) -> ToolDef:
+    where = f"tools[{index}].function"
+    name = validate_tool_name(tool.function.name, f"{where}.name")
+    schema = tool.function.parameters or dict(EMPTY_OBJECT_SCHEMA)
+    check_input_schema(schema, f"{where}.parameters")
+    return ToolDef(name, tool.function.description, schema)
+
+
+def _choice(choice: str | NamedToolChoice | None) -> ToolChoice | None:
+    if choice is None:
+        return None
+    if isinstance(choice, NamedToolChoice):
+        return ToolChoice("tool", validate_tool_name(choice.function.name, "tool_choice"))
+    return CHOICES[choice]
+
+
+def _calls(index: int, message: OpenAIMessage) -> tuple[ToolCall, ...]:
+    calls = []
+    for j, call in enumerate(message.tool_calls or ()):
+        where = f"messages[{index}].tool_calls[{j}].function"
+        name = validate_tool_name(call.function.name, f"{where}.name")
+        calls.append(
+            ToolCall(call.id, name, parse_arguments(call.function.arguments, f"{where}.arguments"))
+        )
+    return tuple(calls)
+
+
+def _messages(body: ChatCompletionRequest) -> tuple[Message, ...]:
+    """User and assistant turns; consecutive "tool" messages become one user turn of results.
+
+    A "tool" message must answer a call made by the assistant message just before it: that is the
+    order the OpenAI API requires, and the order every provider needs to pair results with calls.
+    """
+    messages: list[Message] = []
+    open_calls: set[str] = set()  # ids the latest assistant message called
+    previous_was_tool = False
+    for index, m in enumerate(body.messages):
+        if m.role in ("system", "developer"):
+            continue
+        if m.role == "tool":
+            if m.tool_call_id is None or m.tool_call_id not in open_calls:
+                raise bad_request(
+                    f"messages[{index}].tool_call_id does not match a tool call in the "
+                    "preceding assistant message."
+                )
+            result = ToolResult(m.tool_call_id, m.text())
+            if previous_was_tool:
+                last = messages[-1]
+                messages[-1] = replace(last, tool_results=(*last.tool_results, result))
+            else:
+                messages.append(Message("user", "", tool_results=(result,)))
+            previous_was_tool = True
+            continue
+        previous_was_tool = False
+        if m.role == "assistant":
+            calls = _calls(index, m)
+            open_calls = {call.id for call in calls}
+            messages.append(Message("assistant", m.text(), tool_calls=calls))
+        else:
+            open_calls = set()
+            messages.append(Message("user", m.text()))
+    return tuple(messages)
+
+
 def to_canonical(body: ChatCompletionRequest) -> ChatRequest:
-    if body.tools or body.functions:
-        raise GatewayError(400, "invalid_request", "Tool calling is not supported yet.")
+    if body.functions:
+        raise bad_request("'functions' is not supported: use 'tools'.")
     if body.n != 1:
-        raise GatewayError(400, "invalid_request", "Only n=1 is supported.")
+        raise bad_request("Only n=1 is supported.")
     refuse_unsupported(body.model_extra, UNSUPPORTED)
+    if body.parallel_tool_calls is False:
+        raise bad_request("'parallel_tool_calls': false is not supported yet.")
+    tools = tuple(_tool(i, tool) for i, tool in enumerate(body.tools or ()))
     # "system" and the newer "developer" role both become the system prompt.
     system = [m.text() for m in body.messages if m.role in ("system", "developer")]
-    messages = tuple(
-        Message(role=m.role, content=m.text())
-        for m in body.messages
-        if m.role == "user" or m.role == "assistant"
-    )
+    messages = _messages(body)
     if not messages:
-        raise GatewayError(400, "invalid_request", "messages must include a user message.")
+        raise bad_request("messages must include a user message.")
     return ChatRequest(
         model=body.model,
         messages=messages,
         max_tokens=body.max_completion_tokens or body.max_tokens or DEFAULT_MAX_TOKENS,
         system="\n\n".join(system) or None,
         temperature=body.temperature,
+        tools=tools,
+        tool_choice=_choice(body.tool_choice),
     )
+
+
+def call_body(call: ToolCall) -> dict[str, Any]:
+    return {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.name, "arguments": compact_json(call.arguments)},
+    }
 
 
 def usage_body(usage: Usage) -> dict[str, int]:
@@ -130,6 +259,17 @@ def usage_body(usage: Usage) -> dict[str, int]:
         "prompt_tokens": usage.input_tokens,
         "completion_tokens": usage.output_tokens,
         "total_tokens": usage.input_tokens + usage.output_tokens,
+    }
+
+
+def _assistant_message(response: ChatResponse) -> dict[str, Any]:
+    if not response.tool_calls:
+        return {"role": "assistant", "content": response.text}
+    # The OpenAI format uses null content for a turn that only calls tools.
+    return {
+        "role": "assistant",
+        "content": response.text or None,
+        "tool_calls": [call_body(call) for call in response.tool_calls],
     }
 
 
@@ -142,7 +282,7 @@ def completion_body(completion_id: str, created: int, response: ChatResponse) ->
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": response.text},
+                "message": _assistant_message(response),
                 "finish_reason": FINISH_REASONS[response.stop_reason],
             }
         ],
@@ -157,7 +297,7 @@ async def stream_body(
     model: str,
     include_usage: bool,
 ) -> AsyncIterator[str]:
-    def chunk(delta: dict[str, str], finish_reason: str | None = None) -> dict[str, Any]:
+    def chunk(delta: dict[str, Any], finish_reason: str | None = None) -> dict[str, Any]:
         return {
             "id": completion_id,
             "object": "chat.completion.chunk",
@@ -167,11 +307,17 @@ async def stream_body(
         }
 
     end: StreamEnd | None = None
+    calls = 0  # tool calls are numbered by "index" within this response
     try:
         yield sse(chunk({"role": "assistant", "content": ""}))
         async for event in events:
             if isinstance(event, TextDelta):
                 yield sse(chunk({"content": event.text}))
+            elif isinstance(event, ToolCallEvent):
+                # The whole call in one chunk: allowed by the format, and the gateway has already
+                # assembled (and, from step 6, checked) it.
+                yield sse(chunk({"tool_calls": [{"index": calls, **call_body(event.call)}]}))
+                calls += 1
             elif isinstance(event, StreamEnd):
                 end = event
     except ProviderError as exc:

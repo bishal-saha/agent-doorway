@@ -12,6 +12,7 @@ dependencies = [
     "asyncpg>=0.30",
     "fastapi>=0.115",
     "httpx2>=2.16.2",
+    "jsonschema>=4.23",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
     "redis>=5.2",
@@ -32,6 +33,7 @@ dev = [
     "pytest>=8",
     "ruff>=0.8",
     "testcontainers[postgres,redis]>=4.8",
+    "types-jsonschema>=4.26.0.20261006",
     "types-pyyaml>=6.0.12.20261122",
 ]
 
