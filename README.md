@@ -1,8 +1,8 @@
 # Agent Doorway
-
 [![CI](https://github.com/bishal-saha/agent-doorway/actions/workflows/ci.yml/badge.svg)](https://github.com/bishal-saha/agent-doorway/actions/workflows/ci.yml)
-
 **Every AI call comes through one door: checked, metered and on the record.**
+
+## The problem
 
 Companies now have many apps and agents calling LLM providers and MCP tools directly, each with its
 own keys, no shared spending limits, no consistent safety checks and no reliable record of who did
@@ -12,10 +12,17 @@ identity, policy, budgets, reliability and audit on every one of them.
 It is a **reference implementation**, not a product competitor: every design decision is written
 down (see [`docs/adr/`](docs/adr/)) and, where possible, backed by a published measurement.
 
-> **Status:** phase 3 of 10 (reliability). Tenants, hashed API keys, OpenAI- and
-> Anthropic-compatible endpoints (streaming), retries, fallback chains, circuit breakers and rate
-> limits, in front of Anthropic, any OpenAI-compatible server or a built-in mock. Policies,
-> budgets and audit come next; see the roadmap below.
+> **Status:** phases 1–9 of 10 built: the gateway, policies, tools and MCP, budgets, the audit
+> log, observability, the admin API and console, and the evidence (load test, live run, Helm).
+> Phase 10 is the write-up; see the roadmap below.
+
+## Demo
+
+![A 60-second demo: the quick start, a team reaching its budget, and a tampered audit log caught](docs/demo.gif)
+
+The GIF is recorded with `make gif` from this repository (see `demo/record-gif.sh`). Until it is
+recorded, run the scenarios yourself: every `make demo-*` below prints what happened and points at
+the Grafana panel that shows it.
 
 ## Quick start
 
@@ -38,7 +45,17 @@ docker compose down -v
 The key is printed once and only its sha256 hash is stored. `doorway keys list acme` shows
 prefixes; `doorway keys revoke <prefix>` stops a key on its next request.
 
-## Use it from the official SDKs
+## Architecture
+
+One Python service with Postgres and Redis, between your apps and agents and the providers and
+tools they call. Every call is authenticated, rate limited, checked against the tenant's policy
+and budget, written to an append-only audit chain, dispatched with retries and fallbacks, and
+metered. See [docs/architecture.md](docs/architecture.md) for the diagram and the request path,
+and [docs/threat-model.md](docs/threat-model.md) for what it defends against.
+
+## Features
+
+### Use it from the official SDKs
 
 Change the base URL and the key; nothing else.
 
@@ -62,7 +79,7 @@ set; other names go to an OpenAI-compatible server when `OPENAI_API_KEY` or
 gateway (see [`.env.example`](.env.example)). Images are not supported yet: requests
 with them are refused with a clear 400.
 
-## Reliability
+### Reliability
 
 Every request goes through retries (full-jitter backoff), an ordered fallback chain and a
 circuit breaker per target (provider and model); keys and tenants have token-bucket rate limits (429 with
@@ -84,7 +101,7 @@ curl -si localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
 
 After a few such requests the breaker for the failing target opens, and it is skipped at once.
 
-## Policies and guardrails
+### Policies and guardrails
 
 Each tenant has a YAML policy: which models its teams may use, the guardrail level for prompt
 injection (`off`, `standard` flags, `strict` refuses), PII redaction before a request leaves the
@@ -108,7 +125,7 @@ uv run doorway policy check policies/*.yaml   # validate policy files; exits 1 o
 The heuristics are one layer, not a promise to stop every injection; tool access is enforced
 server-side from phase 5.
 
-## Tool calling
+### Tool calling
 
 Clients can declare tools and send tool results through both API shapes, streaming or not. Every
 tool call a model makes is checked before the client sees it: the tool must have been declared, its
@@ -128,7 +145,7 @@ docker compose up -d --build --wait
 The mock provider calls a declared tool when a message contains `/tool <name> <json-object>`, so
 tool flows need no API key.
 
-## MCP tools through the gateway
+### MCP tools through the gateway
 
 Agents reach their tenant's MCP servers at `/v1/mcp/<server>` with any MCP client. They see only
 their team's tools; a hidden tool called by name is refused and never forwarded. Arguments are
@@ -146,7 +163,7 @@ make demo-agent   # a Kestrel agent: model (mock) and tools, all through the gat
 #    refund ledger: 0 -> 1 (one refund, not two)
 ```
 
-## Usage, cost and budgets
+### Usage, cost and budgets
 
 Every model call leaves a usage record: tenant, team, key, model, tokens and cost. Prices come from
 a versioned price table in which every real price cites the provider's pricing page and the date
@@ -163,7 +180,7 @@ docker compose exec gateway doorway usage report --tenant kestrel --by task
 docker compose exec gateway doorway usage task --tenant kestrel <task-id>
 ```
 
-## Audit log and body capture
+### Audit log and body capture
 
 Every call leaves rows in a hash chain per tenant: who called which model or tool, what the gateway
 decided and why, tokens, cost and latency, and the **sha256 of the prompt and response, never their
@@ -185,7 +202,7 @@ docker compose exec gateway doorway audit verify --tenant kestrel
 docker compose exec gateway doorway audit show --tenant kestrel --last 10
 ```
 
-## Observability
+### Observability
 
 Every request is traced (OpenTelemetry, exported to Tempo): the request, each provider attempt
 (retries, fallbacks, breaker skips) and each MCP tool call, with GenAI attribute names from the
@@ -202,7 +219,7 @@ make demo-4       # scenario 4: a failing target, fallbacks, then its breaker op
 # Grafana (read-only, local): http://localhost:3000 -> dashboards "Ops" and "Spend & Safety"
 ```
 
-## Admin API and console
+### Admin API and console
 
 Everything an operator does is one service layer, used by three clients: the `doorway` CLI, a JSON
 **admin API** at `/admin/api/v1` (in the OpenAPI spec at `/docs`), and a read-only **console** at
@@ -218,6 +235,14 @@ make demo-admin   # an admin key, then the admin API: tenants, keys, budgets, bl
 
 Console pages: tenants; a tenant's teams and keys; usage this month (live); budgets; recent
 blocks; the audit log with a "Verify the chain" button.
+
+## Docs
+
+- [Architecture](docs/architecture.md): components, the request path, the data, the ADRs
+- [Threat model](docs/threat-model.md): assets, trust boundaries, mitigations and their tests
+- [Policies](docs/policies.md): every field of a tenant's policy file
+- [Benchmarks](docs/benchmarks.md): the load test, how to run it, and its results
+- [Decisions](docs/adr/): one ADR per design decision
 
 ## Development
 
