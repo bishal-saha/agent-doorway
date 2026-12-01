@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     egress_allowed_hosts: dict[str, list[str]] = Field(default_factory=dict)
     egress_allowed_cidrs: dict[str, list[str]] = Field(default_factory=dict)
 
+    # Metering (phase 6): a price file to use instead of the one shipped with the gateway.
+    prices_file: Path | None = None
+
     @field_validator(
         "anthropic_api_key", "openai_api_key", "openai_base_url", "policy_dir", mode="before"
     )
