@@ -90,3 +90,10 @@ def test_unsafe_yaml_tag_rejected() -> None:
 def test_top_level_must_be_a_mapping() -> None:
     with pytest.raises(PolicyError):
         parse_policy("- mock\n- smart\n", "acme.yaml")
+
+
+def test_unquoted_off_means_off() -> None:
+    # YAML 1.1 reads a bare `off` as the boolean false; a policy author means the level "off".
+    assert parse_policy("guardrails:\n  level: off\n", "acme.yaml").guardrails.level == "off"
+    with pytest.raises(PolicyError):
+        parse_policy("guardrails:\n  level: on\n", "acme.yaml")

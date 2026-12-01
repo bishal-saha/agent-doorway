@@ -8,7 +8,7 @@ phase 6.
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 PiiKind = Literal["card", "iban", "email", "phone"]
 GuardrailLevel = Literal["off", "standard", "strict"]
@@ -29,6 +29,13 @@ class Guardrails(_Strict):
     # off: no checks; standard: flag in headers and logs; strict: refuse the request.
     level: GuardrailLevel = "standard"
     disabled_rules: tuple[str, ...] = ()
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def _bare_off(cls, value: object) -> object:
+        # YAML 1.1 (PyYAML) reads a bare `off` as False; the author meant the level "off".
+        # Only False is mapped: `on`/True stays an error rather than guessing a level.
+        return "off" if value is False else value
 
 
 class PiiSettings(_Strict):
