@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from agent_doorway.api.app import create_app
 from agent_doorway.auth.principal import Principal
 from agent_doorway.config import Settings
+from agent_doorway.metering.spend import MemorySpendTracker
 from agent_doorway.metering.usage import MemoryUsageRecorder
 from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.mock import MockProvider
@@ -95,6 +96,7 @@ def make_client(
         policy_store: PolicyStore | None = None,
         upstreams: Any = None,
         usage_recorder: Any = None,
+        spend: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -114,6 +116,7 @@ def make_client(
             policy_store=policy_store,
             upstreams=upstreams,
             usage_recorder=usage_recorder or MemoryUsageRecorder(),
+            spend=spend or MemorySpendTracker(),
         )
         return TestClient(app)
 

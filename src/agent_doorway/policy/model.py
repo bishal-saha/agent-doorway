@@ -1,13 +1,13 @@
 """The policy schema: one YAML file per tenant, validated before it is ever used.
 
 Every model forbids unknown keys, so a typo (``guardrail:`` for ``guardrails:``) is an error at load
-time instead of a rule that silently does nothing. Budgets and body capture join the schema in
-phase 6.
+time instead of a rule that silently does nothing. Body capture joins the schema in phase 6b.
 """
 
 import re
+from decimal import Decimal
 from ipaddress import ip_address
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -48,10 +48,25 @@ class PiiSettings(_Strict):
     kinds: tuple[PiiKind, ...] = ("card", "iban", "email", "phone")
 
 
+class Budget(_Strict):
+    """A team's spend limit per calendar month (UTC), in USD. ``warn_at`` is the share of it at
+    which responses start carrying a warning header."""
+
+    monthly_usd: Decimal = Field(gt=0)
+    warn_at: Decimal = Field(default=Decimal("0.8"), gt=0, le=1)
+
+    @field_validator("monthly_usd", "warn_at", mode="before")
+    @classmethod
+    def _exact(cls, value: Any) -> Any:
+        # YAML reads 25.50 as a float; going through str keeps what the author wrote.
+        return str(value) if isinstance(value, float) else value
+
+
 class TeamPolicy(_Strict):
     # None: the team inherits the tenant's models. Tools are deny-by-default (enforced in phase 5).
     models: tuple[str, ...] | None = None
     tools: tuple[str, ...] | None = None
+    budget: Budget | None = None
 
 
 SERVER_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")

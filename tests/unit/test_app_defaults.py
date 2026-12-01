@@ -28,10 +28,16 @@ def test_default_app_builds_redis_idempotency(settings: Settings) -> None:
     app = create_app(settings)
     assert isinstance(app.state.idempotency, FailOpenStore)
     assert isinstance(app.state.idempotency._inner, RedisStore)
+    from agent_doorway.metering.spend import FallbackSpendTracker, MemorySpendTracker
     from agent_doorway.reliability.breaker import BreakerConfig, MemoryBreaker
     from agent_doorway.reliability.ratelimit import MemoryLimiter
 
+    assert isinstance(app.state.spend, FallbackSpendTracker)  # Redis counter, Postgres fallback
     memory = create_app(
-        settings, breaker=MemoryBreaker(BreakerConfig()), limiter=MemoryLimiter(), probes=[]
+        settings,
+        breaker=MemoryBreaker(BreakerConfig()),
+        limiter=MemoryLimiter(),
+        spend=MemorySpendTracker(),
+        probes=[],
     )
     assert isinstance(memory.state.idempotency, MemoryStore)  # no Redis configured in this app

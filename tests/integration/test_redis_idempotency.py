@@ -39,3 +39,21 @@ async def test_pending_marker_expires(client: Redis) -> None:
 
     await anyio.sleep(1.2)
     assert await store.begin("k") == "new"
+
+
+async def test_counter_seeded_from_sql_when_missing(client: Redis) -> None:
+    from agent_doorway.metering.spend import RedisSpendTracker
+
+    team = uuid.uuid4()
+    calls: list[str] = []
+
+    async def sql_spent(team_id: uuid.UUID, month: str) -> int:
+        calls.append(month)
+        return 70_000  # what Postgres says was already spent
+
+    tracker = RedisSpendTracker(client, sql_spent, prefix=f"test:{uuid.uuid4().hex}")
+    await tracker.add(team, "2026-12", 5_000)  # no counter yet: not created from zero
+    assert await tracker.spent(team, "2026-12") == 70_000  # seeded from Postgres
+    await tracker.add(team, "2026-12", 5_000)
+    assert await tracker.spent(team, "2026-12") == 75_000
+    assert calls == ["2026-12"]  # seeded once

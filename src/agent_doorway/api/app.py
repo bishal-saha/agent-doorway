@@ -29,6 +29,12 @@ from agent_doorway.mcp_proxy.idempotency import (
 from agent_doorway.mcp_proxy.server import UpstreamFactory, build_server
 from agent_doorway.mcp_proxy.upstream import Upstream, open_upstream
 from agent_doorway.metering.prices import PriceTable, load_prices
+from agent_doorway.metering.spend import (
+    FallbackSpendTracker,
+    RedisSpendTracker,
+    SpendTracker,
+    sql_spent,
+)
 from agent_doorway.metering.usage import FailOpenRecorder, SqlUsageRecorder, UsageRecorder
 from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter, build_router
@@ -52,6 +58,7 @@ def create_app(
     idempotency: IdempotencyStore | None = None,
     usage_recorder: UsageRecorder | None = None,
     prices: PriceTable | None = None,
+    spend: SpendTracker | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if policy_store is None:
@@ -64,7 +71,8 @@ def create_app(
         owned_probes = [PostgresProbe(settings.database_url), RedisProbe(settings.redis_url)]
         probes = owned_probes
     engine = None
-    if authenticator is None or usage_recorder is None:
+    sessions = None
+    if authenticator is None or usage_recorder is None or spend is None:
         # create_async_engine connects lazily, so building it here touches no network.
         engine = make_engine(settings.database_url)
         sessions = make_sessionmaker(engine)
@@ -81,7 +89,7 @@ def create_app(
         http_client = httpx2.AsyncClient()
         router = build_router(settings, http_client)
     redis = None
-    if breaker is None or limiter is None:
+    if breaker is None or limiter is None or spend is None:
         # Breaker and rate-limit state live in Redis so every replica sees the same picture.
         # Short timeouts: if Redis hangs, fail open within a second instead of stalling requests.
         redis = Redis.from_url(
@@ -91,6 +99,11 @@ def create_app(
             breaker = FailOpenBreaker(RedisBreaker(redis, breaker_config(settings)))
         if limiter is None:
             limiter = FailOpenLimiter(RedisLimiter(redis))
+        if spend is None and sessions is not None:
+            # A Redis counter per team and month, seeded from Postgres (the truth); if Redis
+            # fails, spend is read from Postgres, so an outage can't let a team overspend.
+            from_sql = sql_spent(sessions)
+            spend = FallbackSpendTracker(RedisSpendTracker(redis, from_sql), from_sql)
 
     tenant_clients = None
     if upstreams is None:
@@ -140,6 +153,7 @@ def create_app(
     app.state.idempotency = idempotency
     app.state.usage = usage_recorder
     app.state.prices = prices
+    app.state.spend = spend
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)

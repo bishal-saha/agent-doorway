@@ -20,6 +20,7 @@ from agent_doorway.api.errors import (
     refuse_unsupported,
 )
 from agent_doorway.api.metering import (
+    check_budget,
     metered_stream,
     metering_headers,
     record_response,
@@ -356,6 +357,7 @@ async def chat_completions(
 ) -> JSONResponse | StreamingResponse:
     task = task_id(request)
     canonical, policy_headers = apply_policy(request, principal, to_canonical(body))
+    policy_headers = {**policy_headers, **await check_budget(request, principal, body.model)}
     dispatcher: Dispatcher = request.app.state.dispatcher
     completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     if body.stream:

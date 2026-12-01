@@ -13,6 +13,7 @@ disconnect can't skip it, and bounded to 2 seconds, so a slow database can't hol
 
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import anyio
@@ -20,9 +21,13 @@ from fastapi import Request
 
 from agent_doorway.api.errors import GatewayError
 from agent_doorway.auth.principal import Principal
+from agent_doorway.metering.budget import budget_check
 from agent_doorway.metering.prices import PriceTable, cost_micros
+from agent_doorway.metering.spend import SpendTracker, month_key
 from agent_doorway.metering.usage import UsageEvent, UsageRecorder, UsageStatus
+from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.base import StreamEnd, StreamEvent, Usage
+from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.dispatch import Served
 
 TASK_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
@@ -85,10 +90,40 @@ def metering_headers(event: UsageEvent | None, task: str | None) -> dict[str, st
     return headers
 
 
-async def settle(recorder: UsageRecorder, event: UsageEvent) -> None:
-    """Record even while the request is being cancelled, but never wait more than 2 s."""
+async def check_budget(request: Request, principal: Principal, model: str) -> dict[str, str]:
+    """Refuse (402) a team that has used its monthly budget; warn near it. Before dispatch."""
+    state = request.app.state
+    store: PolicyStore = state.policies
+    team = store.get(principal.tenant_slug).teams.get(principal.team_slug)
+    if team is None or team.budget is None:
+        return {}
+    router: ProviderRouter = state.providers
+    prices: PriceTable = state.prices
+    chain = [(target.model, prices.price(target.model)) for target in router.resolve(model)]
+    spend: SpendTracker = state.spend
+    spent = await spend.spent(principal.team_id, month_key(datetime.now(UTC)))
+    decision = budget_check(team.budget, spent, chain, principal.tenant_slug, principal.team_slug)
+    if decision.action == "refuse":
+        rule = decision.rule or "budget"
+        raise GatewayError(402, "budget", decision.message, headers={"X-Doorway-Rules": rule})
+    if decision.action == "warn":
+        return {"X-Doorway-Budget": f"warning; used={decision.used_pct}%"}
+    return {}
+
+
+async def settle(
+    recorder: UsageRecorder, event: UsageEvent, spend: SpendTracker | None = None
+) -> None:
+    """Record even while the request is being cancelled, but never wait more than 2 s.
+
+    The team's spend counter is bumped after the record is written, so Postgres (the truth the
+    counter is seeded from) never lags the counter.
+    """
     with anyio.CancelScope(shield=True), anyio.move_on_after(SETTLE_SECONDS):
         await recorder.record(event)
+        if spend is not None and event.cost_micros:
+            month = month_key(datetime.now(UTC))
+            await spend.add(event.team_id, month, event.cost_micros)
 
 
 async def record_stream(
@@ -96,6 +131,7 @@ async def record_stream(
     *,
     recorder: UsageRecorder,
     build: Callable[[Usage | None, UsageStatus], UsageEvent],
+    spend: SpendTracker | None = None,
 ) -> AsyncGenerator[StreamEvent]:
     usage: Usage | None = None
     complete = False
@@ -109,7 +145,7 @@ async def record_stream(
         if closer is not None:
             with anyio.CancelScope(shield=True):
                 await closer()
-        await settle(recorder, build(usage, "complete" if complete else "incomplete"))
+        await settle(recorder, build(usage, "complete" if complete else "incomplete"), spend)
 
 
 def metered_stream(
@@ -128,7 +164,7 @@ def metered_stream(
             principal, requested_model, served, usage, state.prices, status, True, task
         )
 
-    return record_stream(events, recorder=state.usage, build=build)
+    return record_stream(events, recorder=state.usage, build=build, spend=state.spend)
 
 
 async def record_response(
@@ -143,5 +179,5 @@ async def record_response(
     event = usage_event(
         principal, requested_model, served, usage, state.prices, "complete", False, task
     )
-    await settle(state.usage, event)
+    await settle(state.usage, event, state.spend)
     return event
