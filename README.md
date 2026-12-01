@@ -84,6 +84,30 @@ curl -si localhost:8080/v1/chat/completions -H "Authorization: Bearer $KEY" \
 
 After a few such requests the breaker for the failing target opens, and it is skipped at once.
 
+## Policies and guardrails
+
+Each tenant has a YAML policy: which models its teams may use, the guardrail level for prompt
+injection (`off`, `standard` flags, `strict` refuses), PII redaction before a request leaves the
+gateway (cards and IBANs checksum-validated, emails, international phone numbers) and its own rate
+limits. Policies hot-reload; a broken edit keeps the last good version. See
+[ADR 0005](docs/adr/0005-policy-and-guardrails.md) and the demo files in [`policies/`](policies/).
+
+```bash
+docker compose up -d --build --wait
+make demo-2      # scenario 2: one injection attempt, a standard and a strict tenant
+# == kestrel: injection attempt
+#   HTTP/1.1 200 OK
+#   x-doorway-guardrail: flagged
+#   x-doorway-rules: injection.ignore_instructions
+# == kestrel-strict: injection attempt
+#   HTTP/1.1 400 Bad Request
+#   error: Blocked by policy: rule injection.ignore_instructions (guardrail level strict).
+uv run doorway policy check policies/*.yaml   # validate policy files; exits 1 on any error
+```
+
+The heuristics are one layer, not a promise to stop every injection; tool access is enforced
+server-side from phase 5.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
@@ -104,8 +128,9 @@ Design decisions are recorded in [`docs/adr/`](docs/adr/) (0003 explains the can
 1. **Skeleton:** package, config, health checks, Compose, hardened CI, ADRs
 2. **Core proxy:** tenants, hashed API keys, OpenAI- and Anthropic-compatible endpoints, streaming
 3. **Reliability:** retries, fallback chains, circuit breakers, rate limiting
-4. **Policy and guardrails:** per-tenant YAML policies, injection and PII checks, tool allowlists
-5. **MCP tool proxy:** allowlists, argument validation, timeouts, idempotency
+4. **Policy and guardrails:** per-tenant YAML policies, model lists per team, injection and PII checks
+5. **Tools:** tool calling through the gateway, MCP tool proxy, tool allowlists, argument validation,
+   egress (SSRF) policy, timeouts, idempotency
 6. **Metering and audit:** budgets, cost per task, hash-chained audit log, body capture levels
 7. **Observability:** OpenTelemetry traces, Prometheus metrics, Grafana dashboards
 8. **Admin API and console:** JSON admin API plus a server-rendered HTMX console

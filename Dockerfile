@@ -17,6 +17,10 @@ FROM python:3.12-slim AS runtime
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin doorway
 WORKDIR /app
 COPY --from=build --chown=doorway:doorway /app /app
+# Demo tenant policies. Replace them by building your own image or copying files in
+# (docker compose cp); the gateway reloads a changed file within DOORWAY_POLICY_RELOAD_SECONDS.
+COPY --chown=doorway:doorway policies /etc/doorway/policies
+ENV DOORWAY_POLICY_DIR=/etc/doorway/policies
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER doorway
 EXPOSE 8080

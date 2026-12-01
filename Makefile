@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration
+.PHONY: check fmt test test-integration demo-2
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -19,3 +19,7 @@ test:
 ## Integration tests (need Docker for Postgres/Redis containers).
 test-integration:
 	uv run pytest -m integration
+
+## Scenario 2: one injection attempt, a standard and a strict tenant (needs `docker compose up`).
+demo-2:
+	./demo/scenario-2-injection.sh

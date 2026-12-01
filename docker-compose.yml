@@ -49,6 +49,10 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DOORWAY_OPENAI_BASE_URL: ${DOORWAY_OPENAI_BASE_URL:-}
       DOORWAY_MODEL_ROUTES: ${DOORWAY_MODEL_ROUTES:-{}}
+      # Tenant policies are baked into the image (see Dockerfile). To change one while running:
+      #   docker compose cp policies/kestrel.yaml gateway:/etc/doorway/policies/kestrel.yaml
+      # A bind mount (./policies) would also work, but not on Docker Desktop for folders outside
+      # its file-sharing list, so the default stack doesn't rely on one.
     ports:
       - "8080:8080"
     depends_on:

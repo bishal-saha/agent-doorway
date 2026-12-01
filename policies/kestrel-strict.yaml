@@ -1,0 +1,11 @@
+# The same shop, with the strict guardrail level: suspected prompt injection is refused.
+version: 1
+models: ["mock", "smart", "claude-*"]
+guardrails:
+  level: strict
+pii:
+  redact: true
+teams:
+  support:
+    models: ["mock", "smart"]
+    tools: ["orders.lookup", "orders.status", "refunds.lookup"] # enforced from phase 5

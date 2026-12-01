@@ -1,0 +1,8 @@
+# Applies to every tenant without its own <tenant-slug>.yaml file.
+# Validate any change with: doorway policy check policies/*.yaml
+version: 1
+models: ["*"]
+guardrails:
+  level: standard # off | standard (flag in headers and logs) | strict (refuse)
+pii:
+  redact: false

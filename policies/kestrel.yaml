@@ -1,0 +1,14 @@
+# Kestrel Outfitters (demo tenant): flag suspected prompt injection, redact PII before it leaves.
+version: 1
+models: ["mock", "smart", "claude-*"]
+guardrails:
+  level: standard
+pii:
+  redact: true
+  kinds: [card, iban, email, phone]
+rate_limits:
+  key_per_minute: 120
+teams:
+  support:
+    models: ["mock", "smart"]
+    tools: ["orders.lookup", "orders.status", "refunds.lookup"] # enforced from phase 5
