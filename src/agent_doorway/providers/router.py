@@ -45,6 +45,14 @@ class ProviderRouter:
             name = "openai"  # any OpenAI-compatible server: OpenAI itself, vLLM, Ollama, ...
         return self._providers.get(name)
 
+    def aliases(self) -> frozenset[str]:
+        """The configured alias names (bounded: they come from settings, not from clients)."""
+        return frozenset(self._routes)
+
+    def targets(self) -> frozenset[str]:
+        """Every model name in a configured fallback chain."""
+        return frozenset(name for chain in self._routes.values() for name in chain)
+
     def resolve(self, model: str) -> list[Target]:
         # Chain entries are real model names, never other aliases: no loops, easy to read.
         names = self._routes.get(model, [model])

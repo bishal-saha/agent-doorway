@@ -203,7 +203,16 @@ def create_app(
     app.state.probes = list(probes)
     app.state.authenticator = authenticator
     app.state.providers = router
-    app.state.dispatcher = Dispatcher(router, breaker, retry_policy(settings))
+    # Exact model names from the price table and the router's chains are the only model labels.
+    priced = frozenset(name for name in prices.models if not any(c in name for c in "*?["))
+    app.state.dispatcher = Dispatcher(
+        router,
+        breaker,
+        retry_policy(settings),
+        tracer=gateway_tracer,
+        metrics=metrics,
+        known_models=priced | {"mock"},
+    )
     app.state.limiter = limiter
     app.state.policies = policy_store
     app.state.idempotency = idempotency
