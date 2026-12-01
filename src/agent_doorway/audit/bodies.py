@@ -320,7 +320,11 @@ class SqlBodyStore:
 _warned_at = float("-inf")
 
 
-async def save_quietly(store: BodyStore, bodies: list[CapturedBody]) -> None:
+async def save_quietly(
+    store: BodyStore,
+    bodies: list[CapturedBody],
+    on_failure: Callable[[], None] | None = None,
+) -> None:
     """Fail open, bounded to 2 s: a lost body is a warning (at most once a minute)."""
     global _warned_at
     if not bodies:
@@ -330,6 +334,8 @@ async def save_quietly(store: BodyStore, bodies: list[CapturedBody]) -> None:
             with anyio.fail_after(2.0):
                 await store.save(bodies)
         except Exception as error:  # bodies are optional; the chain is not
+            if on_failure is not None:
+                on_failure()
             now = time.monotonic()
             if now - _warned_at >= 60:
                 _warned_at = now

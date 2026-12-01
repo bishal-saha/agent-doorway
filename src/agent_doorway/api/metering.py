@@ -31,6 +31,7 @@ from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.base import StreamEnd, StreamEvent, StreamStart, Usage
 from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.dispatch import Served
+from agent_doorway.telemetry.metrics import Metrics
 
 TASK_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 SETTLE_SECONDS = 2.0
@@ -78,6 +79,22 @@ def usage_event(
     )
 
 
+def count_usage(request: Request, principal: Principal, event: UsageEvent) -> None:
+    """Tokens and cost of one call, by served model (bounded: unknown names are "other")."""
+    metrics: Metrics = request.app.state.metrics
+    dispatcher = request.app.state.dispatcher
+    base = {
+        "tenant": principal.tenant_slug,
+        "team": principal.team_slug,
+        "model": dispatcher.model_label(event.model),
+    }
+    for direction, tokens in (("input", event.input_tokens), ("output", event.output_tokens)):
+        if tokens:
+            metrics.tokens.labels(**base, direction=direction).inc(tokens)
+    if event.cost_micros:
+        metrics.cost_micros.labels(**base).inc(event.cost_micros)
+
+
 def metering_headers(event: UsageEvent | None, task: str | None) -> dict[str, str]:
     headers: dict[str, str] = {}
     if event is not None and event.cost_micros is not None:
@@ -109,6 +126,8 @@ async def check_budget(request: Request, principal: Principal, model: str) -> di
         rule = decision.rule or "budget"
         raise GatewayError(402, "budget", decision.message, headers={"X-Doorway-Rules": rule})
     if decision.action == "warn":
+        metrics: Metrics = state.metrics
+        metrics.budget_warnings.labels(tenant=principal.tenant_slug, team=principal.team_slug).inc()
         return {"X-Doorway-Budget": f"warning; used={decision.used_pct}%"}
     return {}
 
@@ -189,6 +208,7 @@ def metered_stream(
             cost = cost_micros(price, worst) if price is not None else None
             event = replace(event, input_tokens=input_tokens, cost_micros=cost)
         note_usage(request, event)  # the call's audit end row reads it
+        count_usage(request, principal, event)
         return event
 
     return record_stream(events, recorder=state.usage, build=build, spend=state.spend)
@@ -207,5 +227,6 @@ async def record_response(
         principal, requested_model, served, usage, state.prices, "complete", False, task
     )
     note_usage(request, event)
+    count_usage(request, principal, event)
     await settle(state.usage, event, state.spend)
     return event

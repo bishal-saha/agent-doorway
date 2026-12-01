@@ -106,6 +106,7 @@ def make_client(
         audit: Any = None,
         bodies: Any = None,
         tracer_provider: Any = None,
+        prices: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -130,6 +131,7 @@ def make_client(
             audit=audit,
             bodies=bodies or MemoryBodyStore(audit),
             tracer_provider=tracer_provider,
+            prices=prices,
         )
         return TestClient(app)
 

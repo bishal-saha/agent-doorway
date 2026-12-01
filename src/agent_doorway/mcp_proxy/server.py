@@ -34,6 +34,8 @@ from mcp_types import (
     PaginatedRequestParams,
     TextContent,
 )
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind, Status, StatusCode
 
 from agent_doorway.audit.bodies import BodyStore, Part, captured, save_quietly
 from agent_doorway.audit.log import (
@@ -48,6 +50,7 @@ from agent_doorway.mcp_proxy.idempotency import IdempotencyStore
 from agent_doorway.mcp_proxy.upstream import Upstream, UpstreamError, classify
 from agent_doorway.policy.decide import tool_allowed
 from agent_doorway.policy.safe_schema import SchemaProblem, first_error
+from agent_doorway.telemetry import Telemetry
 
 log = logging.getLogger(__name__)
 
@@ -131,12 +134,14 @@ def _entry(proxy: ProxyContext, event: str, tool: str, **fields: Any) -> AuditEn
     )
 
 
-async def _audit_quietly(audit: AuditLog, entry: AuditEntry) -> None:
+async def _audit_quietly(audit: AuditLog, entry: AuditEntry, telemetry: Telemetry) -> None:
     """End and refusal rows: shielded, bounded, and never failing the call (logged instead)."""
     with anyio.CancelScope(shield=True):
         try:
             await append_bounded(audit, entry)
         except AuditUnavailable as error:
+            kind = "refusal" if entry.event == "tool.refused" else "end"
+            telemetry.metrics.audit_write_failures.labels(kind=kind).inc()
             log.error("audit row not saved: event=%s (%s)", entry.event, error)
 
 
@@ -145,10 +150,13 @@ def build_server(
     store: IdempotencyStore | None = None,
     audit: AuditLog | None = None,
     bodies: BodyStore | None = None,
+    telemetry: Telemetry | None = None,
 ) -> Server:
     """``store`` deduplicates write calls that carry an idempotency key; None turns that off.
     ``audit`` records every call (None: no audit rows, for tests of other behaviour); ``bodies``
-    keeps the call and result text when the tenant's policy captures bodies."""
+    keeps the call and result text when the tenant's policy captures bodies; ``telemetry``
+    makes an ``execute_tool`` span per call and counts it (ADR 0010)."""
+    tele = telemetry or Telemetry()
 
     async def list_tools(
         ctx: ServerRequestContext, params: PaginatedRequestParams | None
@@ -172,6 +180,36 @@ def build_server(
         return ListToolsResult(tools=allowed)
 
     async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        """The span and the counts around one call; the decisions are made in ``decide``."""
+        proxy = current_proxy.get()
+        outcomes: list[tuple[str, str]] = []
+        token = _outcomes.set(outcomes)
+        # INTERNAL, named per the OTel GenAI conventions; the tool name only, never arguments.
+        span = tele.tracer.start_span(f"execute_tool {params.name}", kind=SpanKind.INTERNAL)
+        span.set_attribute("gen_ai.operation.name", "execute_tool")
+        span.set_attribute("gen_ai.tool.name", params.name)
+        span.set_attribute("doorway.mcp.server", proxy.server_name)
+        try:
+            with trace.use_span(span, end_on_exit=False):
+                return await decide(ctx, params)
+        finally:
+            _outcomes.reset(token)
+            action, rule = outcomes[-1] if outcomes else ("error", "-")
+            kind = action if action in ("block", "error") else "allow"
+            span.set_attribute("doorway.action", kind)
+            if rule != "-":
+                span.set_attribute("doorway.rule", rule)
+            if kind == "error":
+                span.set_status(Status(StatusCode.ERROR))
+            span.end()
+            tenant = proxy.principal.tenant_slug
+            tele.metrics.tool_calls.labels(
+                tenant=tenant, server=proxy.server_name, action=kind
+            ).inc()
+            if kind == "block" and rule != "-":
+                tele.metrics.policy_decisions.labels(tenant=tenant, action="block", rule=rule).inc()
+
+    async def decide(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         proxy = current_proxy.get()
         p = proxy.principal
         name, arguments = params.name, dict(params.arguments or {})
@@ -185,7 +223,7 @@ def build_server(
                 refused = _entry(
                     proxy, "tool.refused", name, action="block", rules=(rule,), prompt_sha256=prompt
                 )
-                await _audit_quietly(audit, refused)
+                await _audit_quietly(audit, refused, tele)
             return refusal(
                 f"Tool {qualified!r} is not allowed for team {p.tenant_slug}/{p.team_slug}."
             )
@@ -199,15 +237,15 @@ def build_server(
             )
         except AuditUnavailable as error:
             log.error("audit start not saved, tool call refused (%s)", error)
+            tele.metrics.audit_write_failures.labels(kind="start").inc()
+            _log(proxy, name, "error", "audit.unavailable")
             return refusal(AUDIT_DOWN)
-        outcomes: list[tuple[str, str]] = []
-        token = _outcomes.set(outcomes)
+        outcomes = _outcomes.get() or []
         result: CallToolResult | None = None
         try:
             result = await forward(proxy, name, arguments, params)
             return result
         finally:
-            _outcomes.reset(token)
             action, rule = outcomes[-1] if outcomes else ("error", "-")
             content = [part.model_dump(mode="json") for part in result.content] if result else None
             end = _entry(
@@ -221,7 +259,7 @@ def build_server(
                 prompt_sha256=prompt,
                 response_sha256=_canonical_sha(content) if content is not None else None,
             )
-            await _audit_quietly(audit, end)
+            await _audit_quietly(audit, end, tele)
             if bodies is not None and proxy.policy.bodies.capture != "off":
                 sent = _canonical({"name": name, "arguments": arguments})
                 parts: list[tuple[Part, bytes, str]] = [("request", sent, prompt)]
@@ -230,7 +268,8 @@ def build_server(
                 kept = captured(
                     proxy.policy.bodies, p.tenant_id, call_id, None, parts, False, datetime.now(UTC)
                 )
-                await save_quietly(bodies, kept)
+                on_failure = tele.metrics.audit_write_failures.labels(kind="body").inc
+                await save_quietly(bodies, kept, on_failure)
 
     async def forward(
         proxy: ProxyContext,

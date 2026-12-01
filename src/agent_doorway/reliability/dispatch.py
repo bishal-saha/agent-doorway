@@ -125,6 +125,10 @@ class Dispatcher:
     def _label(self, model: str) -> str:
         return bounded(model, self._models)
 
+    def model_label(self, model: str) -> str:
+        """A model name safe to use as a metric label (configured, else "other")."""
+        return self._label(model)
+
     def _span(self, request: ChatRequest, provider: str, model: str, attempt: int) -> trace.Span:
         """One CLIENT span per attempt, named and attributed per the OTel GenAI conventions."""
         span = self._tracer.start_span(f"chat {request.model}", kind=SpanKind.CLIENT)

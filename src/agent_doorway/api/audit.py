@@ -34,7 +34,6 @@ from agent_doorway.audit.bodies import Part, captured, save_quietly
 from agent_doorway.audit.log import (
     AUDIT_DOWN,
     AuditEntry,
-    AuditLog,
     AuditUnavailable,
     append_bounded,
 )
@@ -44,6 +43,7 @@ from agent_doorway.policy.model import BodyCapture
 from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.dispatch import Served
+from agent_doorway.telemetry.metrics import Metrics
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +91,19 @@ def current_call(request: Request) -> CallAudit | None:
     return call
 
 
+def _count(request: Request, action: str, rules: list[str]) -> None:
+    principal: Principal | None = getattr(request.state, "principal", None)
+    metrics: Metrics = request.app.state.metrics
+    tenant = principal.tenant_slug if principal is not None else "none"
+    for rule in rules:
+        metrics.policy_decisions.labels(tenant=tenant, action=action, rule=rule).inc()
+
+
+def _failed(request: Request, kind: str) -> None:
+    metrics: Metrics = request.app.state.metrics
+    metrics.audit_write_failures.labels(kind=kind).inc()
+
+
 def note_block(request: Request, rule: str) -> None:
     """An output check blocked the answer: the call's end row says so."""
     call = current_call(request)
@@ -98,6 +111,7 @@ def note_block(request: Request, rule: str) -> None:
         call.action = "block"
         if rule not in call.rules:
             call.rules.append(rule)
+            _count(request, "block", [rule])  # once: the error handler skips known rules
 
 
 def note_usage(request: Request, event: UsageEvent) -> None:
@@ -106,12 +120,13 @@ def note_usage(request: Request, event: UsageEvent) -> None:
         call.usage = event
 
 
-async def _write(audit: AuditLog, entry: AuditEntry) -> None:
+async def _write(request: Request, entry: AuditEntry, kind: str) -> None:
     """Append, shielded from cancellation and bounded; a failure is logged, never raised."""
     with anyio.CancelScope(shield=True):
         try:
-            await append_bounded(audit, entry)
+            await append_bounded(request.app.state.audit, entry)
         except AuditUnavailable as error:
+            _failed(request, kind)
             log.error(
                 "audit row not saved: event=%s tenant=%s (%s)", entry.event, entry.tenant_id, error
             )
@@ -154,12 +169,14 @@ async def audit_start(
     try:
         await append_bounded(request.app.state.audit, entry)
     except AuditUnavailable as error:
+        _failed(request, "start")
         request.state.audit_skip = True  # the error handler must not try (and wait) again
         log.error(
             "audit start not saved, call refused: tenant=%s (%s)", principal.tenant_slug, error
         )
         raise GatewayError(503, "audit_unavailable", AUDIT_DOWN) from None
     request.state.audit_call = call
+    _count(request, "flag", rules)
     return call
 
 
@@ -207,7 +224,7 @@ async def audit_end(
         prompt_sha256=call.prompt_sha256,
         response_sha256=response_sha256,
     )
-    await _write(request.app.state.audit, entry)
+    await _write(request, entry, "end")
     if call.capture is not None and call.request_body is not None:
         parts: list[tuple[Part, bytes, str]] = [("request", call.request_body, call.prompt_sha256)]
         if response_body is not None and response_sha256 is not None:
@@ -221,7 +238,8 @@ async def audit_end(
             sse,
             datetime.now(UTC),
         )
-        await save_quietly(request.app.state.bodies, bodies)
+        on_failure = request.app.state.metrics.audit_write_failures.labels(kind="body").inc
+        await save_quietly(request.app.state.bodies, bodies, on_failure)
 
 
 async def audit_error(request: Request, error: GatewayError, body: bytes) -> None:
@@ -233,8 +251,10 @@ async def audit_error(request: Request, error: GatewayError, body: bytes) -> Non
     rules = rules_in(error.headers)
     if call is not None and not call.ended:
         if rules:
+            new = [rule for rule in rules if rule not in call.rules]
+            _count(request, "block", new)
             call.action = "block"
-            call.rules.extend(rule for rule in rules if rule not in call.rules)
+            call.rules.extend(new)
         await audit_end(request, principal, call, error.status, sha256_hex(body), body)
         return
     entry = AuditEntry(
@@ -249,7 +269,8 @@ async def audit_error(request: Request, error: GatewayError, body: bytes) -> Non
         prompt_sha256=sha256_hex(await request.body()),
         response_sha256=sha256_hex(body),
     )
-    await _write(request.app.state.audit, entry)
+    _count(request, "block", sorted(set(rules)))
+    await _write(request, entry, "refusal")
 
 
 def _task_header(request: Request) -> str | None:

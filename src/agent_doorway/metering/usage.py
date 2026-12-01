@@ -63,15 +63,23 @@ class SqlUsageRecorder:
 
 
 class FailOpenRecorder:
-    def __init__(self, inner: UsageRecorder, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        inner: UsageRecorder,
+        clock: Callable[[], float] = time.monotonic,
+        on_failure: Callable[[], None] | None = None,
+    ) -> None:
         self._inner = inner
         self._clock = clock
+        self._on_failure = on_failure  # e.g. a metrics counter
         self._warned_at = float("-inf")
 
     async def record(self, event: UsageEvent) -> None:
         try:
             await self._inner.record(event)
         except Exception as error:  # bookkeeping must never fail the call
+            if self._on_failure is not None:
+                self._on_failure()
             now = self._clock()
             if now - self._warned_at >= 60:
                 self._warned_at = now

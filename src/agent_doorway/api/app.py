@@ -47,6 +47,7 @@ from agent_doorway.reliability.breaker import Breaker, RedisBreaker
 from agent_doorway.reliability.dispatch import Dispatcher, breaker_config, retry_policy
 from agent_doorway.reliability.failopen import FailOpenBreaker, FailOpenLimiter
 from agent_doorway.reliability.ratelimit import RateLimiter, RedisLimiter
+from agent_doorway.telemetry import Telemetry
 from agent_doorway.telemetry.metrics import Metrics, start_metrics_server
 from agent_doorway.telemetry.middleware import TelemetryMiddleware
 from agent_doorway.telemetry.setup import tracer
@@ -74,6 +75,12 @@ def create_app(
     metrics: Metrics | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    # Traces: exported when DOORWAY_OTEL_ENDPOINT is set (ADR 0010); metrics on their own port.
+    owns_provider = tracer_provider is None
+    if tracer_provider is None:
+        tracer_provider = build_tracer_provider(settings)
+    gateway_tracer = tracer(tracer_provider)
+    metrics = metrics or Metrics()
     if policy_store is None:
         policy_store = PolicyStore(settings.policy_dir, settings.policy_reload_seconds)
         # Fail fast: a broken policy file stops startup instead of being found by a request.
@@ -99,7 +106,9 @@ def create_app(
             authenticator = SqlAuthenticator(sessions)
         if usage_recorder is None:
             # Recording never fails a call: a write error is a warning (ADR 0008).
-            usage_recorder = FailOpenRecorder(SqlUsageRecorder(sessions))
+            usage_recorder = FailOpenRecorder(
+                SqlUsageRecorder(sessions), on_failure=metrics.usage_record_failures.inc
+            )
         if audit is None:
             # Not fail-open: a call whose start row can't be written is refused (ADR 0009).
             audit = SqlAuditLog(sessions)
@@ -145,7 +154,7 @@ def create_app(
 
     # Stateless, plain-JSON MCP: no sessions to keep, each request stands alone.
     mcp_manager = StreamableHTTPSessionManager(
-        build_server(upstreams, idempotency, audit, bodies),
+        build_server(upstreams, idempotency, audit, bodies, Telemetry(gateway_tracer, metrics)),
         stateless=True,
         json_response=True,
         security_settings=None,
@@ -156,13 +165,6 @@ def create_app(
         if settings.audit_signing_key_file is not None and settings.checkpoint_dir is not None
         else None  # no checkpoints: `doorway audit verify` says a rewrite can't be detected
     )
-
-    # Traces: exported when DOORWAY_OTEL_ENDPOINT is set (ADR 0010); metrics on their own port.
-    owns_provider = tracer_provider is None
-    if tracer_provider is None:
-        tracer_provider = build_tracer_provider(settings)
-    gateway_tracer = tracer(tracer_provider)
-    metrics = metrics or Metrics()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
