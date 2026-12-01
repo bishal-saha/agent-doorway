@@ -19,6 +19,12 @@ from agent_doorway.api.errors import (
     openai_error_body,
     refuse_unsupported,
 )
+from agent_doorway.api.metering import (
+    metered_stream,
+    metering_headers,
+    record_response,
+    task_id,
+)
 from agent_doorway.api.output import OutputBlocked, check_response, checked_stream
 from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
@@ -348,12 +354,15 @@ async def chat_completions(
     request: Request,
     principal: Annotated[Principal, Depends(enforce_rate_limit)],
 ) -> JSONResponse | StreamingResponse:
+    task = task_id(request)
     canonical, policy_headers = apply_policy(request, principal, to_canonical(body))
     dispatcher: Dispatcher = request.app.state.dispatcher
     completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     if body.stream:
         events, served = await dispatcher.stream(canonical)
         events = checked_stream(request, principal, canonical, events)
+        events = metered_stream(request, principal, body.model, served, task, events)
+        policy_headers = {**policy_headers, **metering_headers(None, task)}
         include_usage = body.stream_options is not None and body.stream_options.include_usage
         return StreamingResponse(
             stream_body(events, completion_id, created, served.model, include_usage),
@@ -361,6 +370,9 @@ async def chat_completions(
             headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
+    # Recorded before the output check: a call the gateway blocks was still made (and billed).
+    usage = await record_response(request, principal, body.model, served, response.usage, task)
     check_response(request, principal, canonical, response)
+    policy_headers = {**policy_headers, **metering_headers(usage, task)}
     body_out = completion_body(completion_id, created, response)
     return JSONResponse(body_out, headers={**served_headers(served), **policy_headers})

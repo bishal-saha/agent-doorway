@@ -28,6 +28,8 @@ from agent_doorway.mcp_proxy.idempotency import (
 )
 from agent_doorway.mcp_proxy.server import UpstreamFactory, build_server
 from agent_doorway.mcp_proxy.upstream import Upstream, open_upstream
+from agent_doorway.metering.prices import PriceTable, load_prices
+from agent_doorway.metering.usage import FailOpenRecorder, SqlUsageRecorder, UsageRecorder
 from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter, build_router
 from agent_doorway.reliability.breaker import Breaker, RedisBreaker
@@ -48,6 +50,8 @@ def create_app(
     policy_store: PolicyStore | None = None,
     upstreams: UpstreamFactory | None = None,
     idempotency: IdempotencyStore | None = None,
+    usage_recorder: UsageRecorder | None = None,
+    prices: PriceTable | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if policy_store is None:
@@ -60,10 +64,17 @@ def create_app(
         owned_probes = [PostgresProbe(settings.database_url), RedisProbe(settings.redis_url)]
         probes = owned_probes
     engine = None
-    if authenticator is None:
+    if authenticator is None or usage_recorder is None:
         # create_async_engine connects lazily, so building it here touches no network.
         engine = make_engine(settings.database_url)
-        authenticator = SqlAuthenticator(make_sessionmaker(engine))
+        sessions = make_sessionmaker(engine)
+        if authenticator is None:
+            authenticator = SqlAuthenticator(sessions)
+        if usage_recorder is None:
+            # Recording never fails a call: a write error is a warning (ADR 0008).
+            usage_recorder = FailOpenRecorder(SqlUsageRecorder(sessions))
+    # Loaded once at startup: a broken price file stops the gateway rather than a request.
+    prices = prices or load_prices(settings.prices_file)
     http_client = None
     if router is None:
         # One shared HTTP client (one connection pool) for all upstream providers.
@@ -127,6 +138,8 @@ def create_app(
     app.state.limiter = limiter
     app.state.policies = policy_store
     app.state.idempotency = idempotency
+    app.state.usage = usage_recorder
+    app.state.prices = prices
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)

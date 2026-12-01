@@ -18,6 +18,12 @@ from agent_doorway.api.errors import (
     from_provider_error,
     refuse_unsupported,
 )
+from agent_doorway.api.metering import (
+    metered_stream,
+    metering_headers,
+    record_response,
+    task_id,
+)
 from agent_doorway.api.output import OutputBlocked, check_response, checked_stream
 from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
@@ -291,19 +297,25 @@ async def messages(
     request: Request,
     principal: Annotated[Principal, Depends(enforce_rate_limit)],
 ) -> JSONResponse | StreamingResponse:
+    task = task_id(request)
     canonical, policy_headers = apply_policy(request, principal, to_canonical(body))
     dispatcher: Dispatcher = request.app.state.dispatcher
     message_id = f"msg_{uuid.uuid4().hex}"
     if body.stream:
         events, served = await dispatcher.stream(canonical)
         events = checked_stream(request, principal, canonical, events)
+        events = metered_stream(request, principal, body.model, served, task, events)
+        policy_headers = {**policy_headers, **metering_headers(None, task)}
         return StreamingResponse(
             stream_body(events, message_id, served.model),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
+    # Recorded before the output check: a call the gateway blocks was still made (and billed).
+    usage = await record_response(request, principal, body.model, served, response.usage, task)
     check_response(request, principal, canonical, response)
+    policy_headers = {**policy_headers, **metering_headers(usage, task)}
     return JSONResponse(
         message_body(message_id, response), headers={**served_headers(served), **policy_headers}
     )
