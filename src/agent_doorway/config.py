@@ -92,6 +92,13 @@ class Settings(BaseSettings):
     # How often captured bodies past their tenant's retention are deleted, in seconds.
     body_purge_interval_seconds: float = Field(default=3600.0, gt=0, le=86400)
 
+    # Observability (phase 7): traces go over OTLP/HTTP to this base URL (e.g. http://tempo:4318);
+    # unset, spans are not exported. Metrics are served on their own port (0 turns it off), not
+    # on the API port: their labels name tenants and teams.
+    otel_endpoint: str | None = None
+    otel_service_name: str = "agent-doorway"
+    metrics_port: int = Field(default=9464, ge=0, le=65535)
+
     @field_validator(
         "anthropic_api_key",
         "openai_api_key",
@@ -100,6 +107,7 @@ class Settings(BaseSettings):
         "audit_signing_key_file",
         "audit_public_key_file",
         "checkpoint_dir",
+        "otel_endpoint",
         mode="before",
     )
     @classmethod
