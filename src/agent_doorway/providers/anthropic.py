@@ -9,10 +9,13 @@ import httpx2
 from agent_doorway.providers.base import (
     ChatRequest,
     ChatResponse,
+    Message,
     StopReason,
     StreamEnd,
     StreamEvent,
     TextDelta,
+    ToolCall,
+    ToolCallEvent,
     Usage,
 )
 from agent_doorway.providers.http import PARSE_ERRORS, HttpProvider
@@ -24,9 +27,31 @@ STREAM_ERROR_STATUS = {"overloaded_error": 529, "rate_limit_error": 429, "api_er
 
 
 def stop_reason(value: object) -> StopReason:
-    if value == "max_tokens" or value == "stop_sequence":
+    if value == "max_tokens" or value == "stop_sequence" or value == "tool_use":
         return value
-    return "end_turn"  # end_turn, and anything newer this phase doesn't model yet
+    return "end_turn"  # end_turn, and anything newer the gateway doesn't model yet
+
+
+def _content(message: Message) -> str | list[dict[str, Any]]:
+    """Plain text stays a string; a turn with tool calls or results becomes content blocks."""
+    if not message.tool_calls and not message.tool_results:
+        return message.content
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "tool_result",
+            "tool_use_id": r.call_id,
+            "content": r.content,
+            "is_error": r.is_error,
+        }
+        for r in message.tool_results
+    ]  # results first: the Anthropic API wants them at the start of the user turn
+    if message.content:
+        blocks.append({"type": "text", "text": message.content})
+    blocks += [
+        {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
+        for c in message.tool_calls
+    ]
+    return blocks
 
 
 class AnthropicProvider(HttpProvider):
@@ -46,8 +71,19 @@ class AnthropicProvider(HttpProvider):
         payload: dict[str, Any] = {
             "model": request.model,
             "max_tokens": request.max_tokens,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": [{"role": m.role, "content": _content(m)} for m in request.messages],
         }
+        if request.tools:
+            payload["tools"] = [
+                {"name": t.name, "input_schema": t.input_schema}
+                | ({"description": t.description} if t.description is not None else {})
+                for t in request.tools
+            ]
+        if request.tool_choice is not None:
+            choice: dict[str, Any] = {"type": request.tool_choice.mode}
+            if request.tool_choice.name is not None:
+                choice["name"] = request.tool_choice.name
+            payload["tool_choice"] = choice
         if request.system is not None:
             payload["system"] = request.system
         if request.temperature is not None:
@@ -71,19 +107,39 @@ class AnthropicProvider(HttpProvider):
         try:
             data = response.json()
             text = "".join(b["text"] for b in data["content"] if b["type"] == "text")
+            calls = tuple(
+                ToolCall(b["id"], b["name"], dict(b["input"]))
+                for b in data["content"]
+                if b["type"] == "tool_use"
+            )
             usage = Usage(data["usage"]["input_tokens"], data["usage"]["output_tokens"])
             return ChatResponse(
                 model=data.get("model", request.model),
                 text=text,
                 stop_reason=stop_reason(data.get("stop_reason")),
                 usage=usage,
+                tool_calls=calls,
             )
         except PARSE_ERRORS:
             raise self._malformed() from None
 
+    def _tool_input(self, parts: list[str]) -> dict[str, Any]:
+        raw = "".join(parts)
+        try:
+            value = json.loads(raw) if raw else {}
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            # The upstream finished the block, so retrying would only repeat the same answer.
+            raise self._error(None, "malformed tool input in the stream", retryable=False)
+        return value
+
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
         input_tokens = output_tokens = 0
         reason: StopReason = "end_turn"
+        # Tool calls arrive as a tool_use block start, then input JSON in fragments, then a stop.
+        # Each one is held until it is complete, so the gateway never passes on a partial call.
+        open_calls: dict[int, tuple[str, str, list[str]]] = {}  # block index -> id, name, parts
         try:
             async with self._client.stream(
                 "POST",
@@ -100,8 +156,20 @@ class AnthropicProvider(HttpProvider):
                         usage = data["message"]["usage"]
                         input_tokens = usage.get("input_tokens", 0)
                         output_tokens = usage.get("output_tokens", 0)
+                    elif event == "content_block_start":
+                        block = data["content_block"]
+                        if block["type"] == "tool_use":
+                            open_calls[data["index"]] = (block["id"], block["name"], [])
                     elif event == "content_block_delta" and data["delta"]["type"] == "text_delta":
                         yield TextDelta(text=data["delta"]["text"])
+                    elif (
+                        event == "content_block_delta"
+                        and data["delta"]["type"] == "input_json_delta"
+                    ):
+                        open_calls[data["index"]][2].append(data["delta"]["partial_json"])
+                    elif event == "content_block_stop" and data["index"] in open_calls:
+                        call_id, name, parts = open_calls.pop(data["index"])
+                        yield ToolCallEvent(ToolCall(call_id, name, self._tool_input(parts)))
                     elif event == "message_delta":
                         reason = stop_reason(data["delta"].get("stop_reason"))
                         # Usage in message_delta is cumulative, so it replaces what we had.
