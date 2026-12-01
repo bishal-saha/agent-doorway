@@ -33,6 +33,15 @@ fi
 doorway() { docker compose exec -T gateway doorway "$@"; }
 # Re-create the gateway so it picks up the key from the environment or .env (Compose passes it).
 docker compose up -d --wait gateway >/dev/null
+# The gateway enforces its own copy of the policy (a volume), not this file: apply this file, then
+# read back what the gateway holds, before any key or call. A mismatch is a refusal.
+doorway policy apply live /dev/stdin < "$POLICY" >/dev/null
+ENFORCED=$(docker compose exec -T gateway cat /etc/doorway/policies/live.yaml)
+if [ "$ENFORCED" != "$(cat "$POLICY")" ]; then
+  echo "The gateway's live policy differs from $POLICY: refusing (its budget may not be yours)." >&2
+  exit 2
+fi
+sleep "${LIVE_RELOAD_WAIT:-3}"  # the policy store reloads a changed file within 2 s
 MODEL=$(doorway prices cheapest --provider anthropic)
 doorway tenants create live --name "Live run" >/dev/null 2>&1 || true
 doorway teams create live agent >/dev/null 2>&1 || true

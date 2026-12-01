@@ -9,6 +9,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "doorway.selector" -}}
 app.kubernetes.io/name: {{ include "doorway.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: gateway
+{{- end -}}
+{{- define "doorway.migrateLabels" -}}
+app.kubernetes.io/name: {{ include "doorway.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: migrate
 {{- end -}}
 {{- define "doorway.podSecurity" -}}
 runAsNonRoot: true

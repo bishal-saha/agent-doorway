@@ -34,8 +34,7 @@ k create secret generic agent-doorway \
 echo "== helm install"
 "$BIN/helm" --kube-context "kind-$CLUSTER" install doorway deploy/helm/agent-doorway \
   --set image.repository=agent-doorway --set image.tag=smoke --wait --timeout 5m >/dev/null
-POD=$(k get pod -l app.kubernetes.io/name=agent-doorway -o name | head -1)
-doorway() { k exec "$POD" -- doorway "$@"; }
+doorway() { k exec deploy/doorway-agent-doorway -- doorway "$@"; }
 
 echo "== checks"
 doorway tenants create smoke --name Smoke >/dev/null
@@ -45,8 +44,12 @@ k port-forward svc/doorway-agent-doorway 18080:8080 >/dev/null 2>&1 &
 FORWARD=$!
 trap 'kill $FORWARD 2>/dev/null || true; cleanup' EXIT
 for _ in $(seq 1 30); do curl -sf localhost:18080/readyz >/dev/null && break; sleep 1; done
-echo "  readyz: $(curl -s -o /dev/null -w '%{http_code}' localhost:18080/readyz)"
-echo "  chat:   $(curl -s -o /dev/null -w '%{http_code}' localhost:18080/v1/chat/completions \
+ready=$(curl -s -o /dev/null -w '%{http_code}' localhost:18080/readyz)
+echo "  readyz: $ready"
+[ "$ready" = 200 ] || { echo "readyz is not 200" >&2; exit 1; }
+chat=$(curl -s -o /dev/null -w '%{http_code}' localhost:18080/v1/chat/completions \
   -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
-  -d '{"model": "mock", "messages": [{"role": "user", "content": "hello"}]}')"
+  -d '{"model": "mock", "messages": [{"role": "user", "content": "hello"}]}')
+echo "  chat:   $chat"
+[ "$chat" = 200 ] || { echo "the chat call is not 200" >&2; exit 1; }
 doorway audit verify --tenant smoke 2>&1 | sed 's/^/  /'

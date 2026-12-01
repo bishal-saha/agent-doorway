@@ -31,11 +31,22 @@ spec:
             - name: DOORWAY_CONSOLE_SECRET
               valueFrom:
                 secretKeyRef: {name: {{ .Values.existingSecret }}, key: console-secret, optional: true}
+            # Provider keys, from the same existing Secret; each is optional (absent: that provider off).
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret }}, key: anthropic-api-key, optional: true}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret }}, key: openai-api-key, optional: true}
+            - {name: DOORWAY_MOCK_PROVIDER_ENABLED, value: {{ .Values.mock.enabled | quote }}}
             - {name: DOORWAY_POLICY_DIR, value: /etc/doorway/policies}
             - {name: DOORWAY_METRICS_PORT, value: {{ ternary .Values.metrics.port 0 .Values.metrics.enabled | quote }}}
             - {name: DOORWAY_METRICS_HOST, value: "0.0.0.0"}
             {{- with .Values.otel.endpoint }}
             - {name: DOORWAY_OTEL_ENDPOINT, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- if .Values.auditSigning.existingSecret }}
             - {name: DOORWAY_AUDIT_SIGNING_KEY_FILE, value: /var/lib/doorway/keys/audit.pem}

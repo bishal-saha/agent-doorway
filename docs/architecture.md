@@ -42,9 +42,10 @@ flowchart LR
    can't be, the call is refused with a 503 (fail closed, ADR 0009).
 6. **Dispatch** (`reliability/dispatch.py`): retries, the fallback chain and circuit breakers
    (ADR 0004).
-7. **Output checks** (`api/output.py`): tool calls must be declared, match their schema and be
-   allowed for the team (ADR 0006).
-8. **Metering** (`api/metering.py`): a usage record with tokens and cost (ADR 0008).
+7. **Metering** (`api/metering.py`): a usage record with tokens and cost, written as soon as the
+   provider has answered, so a call the gateway then blocks is still recorded (ADR 0008).
+8. **Output checks** (`api/output.py`): tool calls must be declared, match their schema and be
+   allowed for the team, before the client sees them (ADR 0006).
 9. **Audit end**: `call.end` with the hashes of the bytes exchanged (ADR 0009).
 
 Telemetry wraps all of it: a server span per request, a span per provider attempt and per tool

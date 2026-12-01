@@ -9,7 +9,7 @@ mitigation names the test that proves it; what is not mitigated is marked **resi
 |---|---|---|
 | Tenant and admin API keys | Spend and data access | Hashed in Postgres; raw only in the client's hands |
 | Provider keys | Real money | Gateway environment only |
-| Prompts and responses | Personal and business data | Never stored by default; hashes in the audit chain |
+| Prompts and responses | Personal and business data | Never stored by default; hashes in the audit chain; redacted capture joins streamed text before redacting (`test_redacted_stream_catches_pii_split_across_deltas`) |
 | The audit chain | Proof of what happened | Postgres, plus signed checkpoints outside it |
 | Policies | What each tenant may do | YAML files in the policy directory |
 | Budgets and usage | Spend control | Postgres, with a Redis counter |
@@ -24,8 +24,8 @@ mitigation names the test that proves it; what is not mitigated is marked **resi
 | A client flooding the gateway | Denial of service | Per-key and per-tenant token buckets | `test_rate_limited_429_with_retry_after` |
 | Prompt injection in user input | Tampering | Heuristic rules; strict tenants refuse | `test_strict_blocks_400_names_rule` |
 | Injection inside tool results | Tampering | Flagged, never blocked (the agent must still read the result) | `test_tool_result_injection_flags_never_blocks` |
-| Personal data sent to a provider | Information disclosure | Checksum-validated redaction before the call | `test_redacted_stream_catches_pii_split_across_deltas` |
-| A team overspending | Elevation of privilege | Monthly budgets, 402 at the limit, cut-short streams charged worst case | `test_budgeted_stream_cut_short_charged_worst_case` |
+| Personal data sent to a provider | Information disclosure | Checksum-validated redaction before the call | `test_pii_redacted_before_provider` |
+| A team overspending | Elevation of privilege | Monthly budgets, 402 at the limit, cut-short streams charged worst case | `test_team_hits_budget_warn_then_402_both_shapes`, `test_budgeted_stream_cut_short_charged_worst_case` |
 | A model calling an undeclared or forbidden tool | Elevation of privilege | Output check before the client sees the call | `test_declared_tool_not_allowed_403` |
 | A client-supplied tool schema freezing the gateway | Denial of service | Pattern time limits and refusals | `test_catastrophic_pattern_is_cut_off_and_blocks` |
 | A client-supplied schema making the gateway fetch a URL | Information disclosure | Remote `$ref` never fetched | `test_remote_ref_in_schema_is_never_fetched_and_blocks` |
@@ -37,7 +37,7 @@ mitigation names the test that proves it; what is not mitigated is marked **resi
 | Threat | STRIDE | Mitigation | Test |
 |---|---|---|---|
 | A tenant policy pointing at the cloud metadata service | Information disclosure | Metadata addresses always refused, even if allowlisted | `test_metadata_denied_even_if_allowlisted` |
-| DNS rebinding to an internal address | Information disclosure | Resolve, check every answer, dial the checked address | `test_metadata_answer_refused` |
+| DNS rebinding to an internal address | Information disclosure | Resolve, check every answer, dial the checked address | `test_metadata_answer_refused`, `test_dials_the_checked_ip_not_the_name` |
 | One tenant's allowlist opening a host for another | Elevation of privilege | Allowlists per tenant, one client per tenant | `test_allowlist_for_one_tenant_does_not_open_it_for_another` |
 | A hidden tool called by name | Elevation of privilege | Deny by default, checked before forwarding | `test_hidden_tool_called_by_name_refused_not_forwarded` |
 | A retried write running twice | Tampering | Idempotency keys; timed-out writes marked "outcome unknown" | `test_timeout_marks_outcome_unknown_and_retry_is_refused` |

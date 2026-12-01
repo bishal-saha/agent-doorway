@@ -9,11 +9,11 @@ image:
 replicaCount: 1
 
 # An existing Secret with these keys: database-url, redis-url, and optionally console-secret
-# (>= 32 bytes; signs admin console sessions).
+# (>= 32 bytes; signs admin console sessions), anthropic-api-key, openai-api-key.
 existingSecret: agent-doorway
 
-# An existing Secret holding the audit checkpoint signing key under the key `audit.pem`
-# (`doorway audit keygen`). Empty: no checkpoints (`doorway audit verify` says a full rewrite
+# An existing Secret holding the audit checkpoint signing key as `audit.pem` and its public half
+# as `audit.pem.pub` (`doorway audit keygen` writes both; verify needs the .pub). Empty: no checkpoints (`doorway audit verify` says a full rewrite
 # can't be detected).
 auditSigning:
   existingSecret: ""
@@ -22,6 +22,14 @@ auditSigning:
 # Tenant policies, as YAML text by tenant slug, mounted read-only at /etc/doorway/policies.
 # Manage them here (GitOps); `PUT .../policy` over the admin API can't write to this volume.
 policies: {}
+
+# The built-in mock model (no key needed). Turn it off once a real provider is configured.
+mock:
+  enabled: true
+
+# Extra non-secret settings, e.g. DOORWAY_MODEL_ROUTES, DOORWAY_OPENAI_BASE_URL,
+# DOORWAY_EGRESS_ALLOWED_HOSTS, DOORWAY_CONSOLE_SECURE_COOKIE. Secrets go in existingSecret.
+extraEnv: []
 
 migrations:
   enabled: true

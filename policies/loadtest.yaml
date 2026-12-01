@@ -1,14 +1,16 @@
-# The load test's tenant (`make loadtest`): the mock model only, rate limits off (a load test
-# measures latency, not refusals), and the demo orders server for the MCP scenario.
+# The load test's tenant (`make loadtest`): the mock model only, and rate limits and a budget so
+# high they never refuse, so their Redis work is in every measured call (as for a real tenant).
 version: 1
 models: ["mock"]
 rate_limits:
-  key_per_minute: 0
-  tenant_per_minute: 0
+  key_per_minute: 100000000
+  tenant_per_minute: 100000000
 teams:
   bench:
     models: ["mock"]
     tools: ["orders.lookup"]
+    budget:
+      monthly_usd: 1000000
 mcp_servers:
   orders:
     url: http://kestrel-mcp:8000/orders/mcp

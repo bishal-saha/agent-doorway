@@ -90,10 +90,10 @@ def test_write_replaces_only_the_results_block(tmp_path: Path) -> None:
 def test_benchmarks_doc_has_no_hand_written_results() -> None:
     text = (REPO / "docs" / "benchmarks.md").read_text()
     block = text.split("<!-- results:start -->")[1].split("<!-- results:end -->")[0]
-    assert "Not run yet" in block and "|" not in block  # only report.py fills this in
+    assert report.results_block_ok(block)  # the placeholder, or report.py's own output
 
 
-def test_loadtest_policy_turns_limits_off() -> None:
+def test_loadtest_policy_never_refuses_but_runs_the_checks() -> None:
     policy = yaml.safe_load((REPO / "policies" / "loadtest.yaml").read_text())
-    assert policy["rate_limits"] == {"key_per_minute": 0, "tenant_per_minute": 0}
+    assert min(policy["rate_limits"].values()) >= 1_000_000  # on (Redis work measured), never hit
     assert policy["models"] == ["mock"]

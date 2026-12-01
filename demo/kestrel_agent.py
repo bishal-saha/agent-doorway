@@ -33,6 +33,8 @@ ORDER = os.environ["KESTREL_ORDER"]
 # `make live-run`: a real Claude model and a task id; otherwise the mock, as in every demo.
 LIVE_MODEL = os.environ.get("LIVE_MODEL")
 LIVE_TASK = os.environ.get("LIVE_TASK")
+# The live tenant has only the orders server (policies/live.yaml): opening another would be a 404.
+LIVE_SERVERS = ("orders",)
 
 
 @asynccontextmanager
@@ -91,7 +93,8 @@ async def support_turn() -> None:
         base_url=f"{GATEWAY}/v1", api_key=SUPPORT_KEY, default_headers=headers
     )
     name = LIVE_MODEL or "mock"
-    tools = await function_tools(SUPPORT_KEY, ["orders", "refunds"], ticket)
+    servers = list(LIVE_SERVERS) if LIVE_MODEL else ["orders", "refunds"]
+    tools = await function_tools(SUPPORT_KEY, servers, ticket)
     print("   tools offered to the model:", ", ".join(t["function"]["name"] for t in tools))
     # The mock model calls a tool when the message contains "/tool <name> <json>".
     ask = f'Where is my order {ORDER}? /tool orders__lookup {{"order_id": "{ORDER}"}}'

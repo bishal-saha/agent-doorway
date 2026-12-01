@@ -12,7 +12,8 @@ spec:
   backoffLimit: 3
   template:
     metadata:
-      labels: {{- include "doorway.selector" . | nindent 8 }}
+      # Its own component label: the Service and the Deployment never select the migration pod.
+      labels: {{- include "doorway.migrateLabels" . | nindent 8 }}
     spec:
       restartPolicy: Never
       securityContext: {{- include "doorway.podSecurity" . | nindent 8 }}

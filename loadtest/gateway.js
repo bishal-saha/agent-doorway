@@ -34,6 +34,7 @@ function scenario(name, order) {
     vus: VUS,
     duration: `${DURATION_S}s`,
     startTime: `${order * (DURATION_S + 2)}s`,
+    gracefulStop: "0s", // no slow tail running into the next scenario
   };
 }
 
@@ -48,9 +49,18 @@ const chatBody = JSON.stringify({
   messages: [{ role: "user", content: "where is my order" }],
 });
 
+// A 200 is not enough: a failing upstream can still answer 200 (an in-band stream error, an MCP
+// tools/list with no tools), and a benchmark of failures is not the gateway's overhead.
+const valid = {
+  json: (r) => r.status === 200 && Array.isArray(r.json("choices")) && r.json("choices").length > 0,
+  stream: (r) =>
+    r.status === 200 && r.body.trimEnd().endsWith("data: [DONE]") && !r.body.includes('"error"'),
+  mcp: (r) => r.status === 200 && r.body.includes('"tools"') && r.body.includes("lookup"),
+};
+
 function record(name, response) {
   latency[name].add(response.timings.duration);
-  if (response.status !== 200) {
+  if (!valid[name](response)) {
     errors[name].add(1);
   }
 }

@@ -1,11 +1,11 @@
 """`make live-run`: opt-in, capped by the gateway's own budget, and never prints the key."""
 
-import os
-import subprocess
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import yaml
+from tests_live_stub import run_live
 from typer.testing import CliRunner
 
 from agent_doorway.cli.main import app
@@ -16,42 +16,11 @@ REPO = Path.cwd()
 SCRIPT = REPO / "demo" / "live-run.sh"
 FAKE_KEY = "sk-ant-api03-FAKEKEYFORTESTS0000000000"
 
-STUB = """#!/usr/bin/env bash
-echo "$(basename "$0") $*" >> "$STUB_LOG"
-case "$*" in
-  *"keys create"*) echo "dw_00000000_" ;;
-  *"prices cheapest"*) echo "claude-test-model" ;;
-  *"usage task"*) echo "Task live-x (tenant live)"; echo "  cost:    \\$0.001000" ;;
-esac
-exit 0
-"""
 
-
-def run(
-    tmp_path: Path, env: dict[str, str], policy: Path | None = None
-) -> subprocess.CompletedProcess[str]:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    for name in ("docker", "uv"):
-        stub = bin_dir / name
-        stub.write_text(STUB)
-        stub.chmod(0o755)
-    full = {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "STUB_LOG": str(tmp_path / "calls.log"),
-        "RESULTS_DIR": str(tmp_path / "results"),
-        "ENV_FILE": str(tmp_path / "no.env"),
-        "LIVE_POLICY": str(policy or REPO / "policies" / "live.yaml"),
-        **env,
-    }
-    return subprocess.run(  # noqa: S603 - our own script, with stubs
-        ["/usr/bin/env", "bash", str(SCRIPT)],
-        cwd=REPO,
-        env=full,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def run(tmp_path: Path, env: dict[str, str], policy: Path | None = None) -> Any:
+    """The shared stubbed runner; with no ANTHROPIC_API_KEY in ``env``, the key is left out."""
+    key = env.pop("ANTHROPIC_API_KEY", None)
+    return run_live(tmp_path, env, policy, key=key)
 
 
 def test_live_run_refuses_without_key(tmp_path: Path) -> None:

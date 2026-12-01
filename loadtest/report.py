@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -71,6 +72,17 @@ def summarize(summary: dict[str, Any], meta: dict[str, Any]) -> str:
             f"{m['p(95)']:.1f} | {m['p(99)']:.1f} | 0 |"
         )
     return "\n".join(lines) + "\n"
+
+
+HEADER = re.compile(r"Run on \d{4}-\d{2}-\d{2} at commit `[^`]+` with k6 ")
+TABLE = "| Scenario | Requests | Throughput | p50 (ms) | p95 (ms) | p99 (ms) | Errors |"
+
+
+def results_block_ok(block: str) -> bool:
+    """The placeholder, or a section written by summarize() (never a table typed by hand)."""
+    if block.strip().startswith("Not run yet") and "|" not in block:
+        return True
+    return HEADER.match(block.strip()) is not None and TABLE in block
 
 
 def write_results(doc: Path, section: str) -> None:
