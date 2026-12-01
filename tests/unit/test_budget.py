@@ -56,7 +56,15 @@ def test_bad_budgets_refused() -> None:
 
     from agent_doorway.policy.model import PolicyError
 
-    for bad in ["monthly_usd: 0", "monthly_usd: -1", "monthly_usd: 5\n      warn_at: 1.5"]:
+    # 0.0000001 is above zero but below one micro-dollar: it would make the limit 0 (a 500 on
+    # every call), so it is refused when the policy loads.
+    bad_budgets = [
+        "monthly_usd: 0",
+        "monthly_usd: -1",
+        "monthly_usd: 0.0000001",
+        "monthly_usd: 5\n      warn_at: 1.5",
+    ]
+    for bad in bad_budgets:
         with pytest.raises(PolicyError):
             parse_policy(f"teams:\n  support:\n    budget:\n      {bad}\n", "acme.yaml")
 
@@ -185,3 +193,39 @@ def test_alias_chain_checked_for_prices(
     response = ask(client, CHAT, auth_headers, model="smart")
     assert response.status_code == 402
     assert "'mock-slow' has no price" in response.json()["error"]["message"]
+
+
+# ---- streams cut short are charged the worst case (owner decision 2026-12-01) ------------------
+
+
+@pytest.mark.parametrize(("path", "max_tokens"), [(CHAT, 1024), (MESSAGES, 50)])
+def test_budgeted_stream_cut_short_charged_worst_case(
+    make_client: Callable[..., TestClient], auth_headers: dict[str, str], path: str, max_tokens: int
+) -> None:
+    # A stream that ends early has no usage from the provider. For a team with a budget it is
+    # charged the input tokens the provider reported at the start plus the max_tokens the gateway
+    # sent (OpenAI shape default 1024), so abandoning streams can't get past the budget.
+    client = make_client(policies={"acme": BUDGETED})
+    body: dict[str, Any] = {
+        "model": "mock-cut",
+        "stream": True,
+        "messages": [{"role": "user", "content": "where is my order"}],
+    }
+    if path == MESSAGES:
+        body["max_tokens"] = max_tokens
+    client.post(path, json=body, headers=auth_headers)
+    [recorded] = client.app.state.usage.events  # type: ignore[attr-defined]
+    assert recorded.status == "incomplete"
+    assert (recorded.input_tokens, recorded.output_tokens) == (4, None)
+    assert recorded.cost_micros == 4 * 1000 + max_tokens * 2000  # demo prices per MTok
+    assert ask(client, path, auth_headers).status_code == 402  # worst case is over $0.05
+
+
+def test_unbudgeted_stream_cut_short_still_uncharged(
+    make_client: Callable[..., TestClient], auth_headers: dict[str, str]
+) -> None:
+    client = make_client(policies={"acme": "teams:\n  support: {}\n"})
+    body = {"model": "mock-cut", "stream": True, "messages": [{"role": "user", "content": "hi"}]}
+    client.post(CHAT, json=body, headers=auth_headers)
+    [recorded] = client.app.state.usage.events  # type: ignore[attr-defined]
+    assert recorded.cost_micros is None

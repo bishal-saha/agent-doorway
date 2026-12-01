@@ -14,6 +14,7 @@ from agent_doorway.providers.base import (
     ProviderError,
     StreamEnd,
     StreamEvent,
+    StreamStart,
     TextDelta,
     ToolCall,
     ToolCallEvent,
@@ -102,7 +103,9 @@ async def collect(body: str) -> list[StreamEvent]:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, text=body, headers={"content-type": "text/event-stream"})
 
-    return [event async for event in provider(handler).stream(REQUEST)]
+    start, *events = [event async for event in provider(handler).stream(REQUEST)]
+    assert isinstance(start, StreamStart)  # the input count comes before the first content
+    return events
 
 
 async def test_payload_includes_tools_and_blocks() -> None:

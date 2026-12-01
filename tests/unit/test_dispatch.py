@@ -10,6 +10,7 @@ from agent_doorway.providers.base import (
     Message,
     ProviderError,
     StreamEvent,
+    StreamStart,
     TextDelta,
 )
 from agent_doorway.providers.http import RETRYABLE_STATUSES
@@ -196,6 +197,7 @@ async def test_stream_not_retried_after_first_event() -> None:
     mock = MockProvider()
     s = Setup({"mock": mock}, {})
     events, _ = await s.dispatcher.stream(request("mock-cut"))
+    assert await anext(events) == StreamStart(1)  # sent together with the first content
     assert await anext(events) == TextDelta("Mock")
     with pytest.raises(ProviderError):
         await anext(events)

@@ -32,8 +32,8 @@ month's bill arrives.
 - **One record per call.** A JSON call is recorded when the model has answered, before the output
   checks: a call the gateway then blocks was still made and billed. A stream is recorded once,
   when it ends however it ends: `complete` with its usage if it reached its last event, otherwise
-  `incomplete` (client gone, provider failed, output blocked) with no token counts, since
-  providers report usage only at the end. The write is shielded from cancellation and bounded to
+  `incomplete` (client gone, provider failed, output blocked); for a team with a budget it is
+  charged the worst case (see Consequences). The write is shielded from cancellation and bounded to
   2 seconds. `X-Task-Id` (1-128 characters of `[A-Za-z0-9._:-]`) groups calls into a task;
   JSON responses carry `X-Doorway-Cost`.
 - **Recording fails open.** A failed write is a warning (at most once a minute), never a failed
@@ -46,10 +46,13 @@ month's bill arrives.
   unpriced model could spend without limit. Teams without a budget are unaffected; their unpriced
   calls are recorded with no cost.
 - **Spend: a counter over the source of truth.** Postgres `usage_records` is the truth. A Redis
-  counter per team and month makes the check one read. A missing counter is seeded once from the
+  counter per team and month makes the check one read. A missing counter is seeded from the
   Postgres sum (never started from zero, which would allow a second budget), and the counter is
-  only incremented once it exists. If Redis fails, spend is read from Postgres: an outage makes
-  budget checks slower, never more permissive.
+  only incremented once it exists. The counter can drift from Postgres (an increment lost to a
+  Redis error or a cancelled request, or a seed racing a concurrent increment), so it lives only
+  60 seconds before it is re-seeded, and a failed increment drops it at once: a drift lasts at
+  most a minute, not the month. If Redis fails, spend is read from Postgres: slower checks, not
+  more permissive ones.
 
 ## Consequences
 
@@ -59,8 +62,15 @@ month's bill arrives.
   calls already in flight when the budget is reached all complete: a team can go over by the cost
   of its concurrent calls. Reserving an estimated cost before each call would close that gap at
   the price of guessing output length; that is deferred.
-- An incomplete stream's tokens are not counted (providers report them only at the end), so a
-  stream cut short costs the team nothing in the gateway's books even if the provider bills part
-  of it. Counting tokens as they stream is deferred.
+- **A stream cut short is charged the worst case, for teams with a budget** (owner decision,
+  2026-12-01). Providers report output tokens only at the end, so a client could otherwise spend
+  past a budget by abandoning streams. Such a stream is charged its input tokens plus the
+  `max_tokens` the gateway sent (the OpenAI shape sends 1024 when the client sets none): an upper
+  bound, never an estimate, so a budget can stop a team slightly early but not late. The input
+  count comes from a `StreamStart` event, which the Anthropic adapter (from `message_start`) and
+  the mock send just before the first content, so retries and fallback still end where they did.
+  OpenAI-compatible providers report input only at the end, so for them only the output part of
+  the worst case is charged. The record keeps the real token counts it knows (input, no output)
+  and the worst-case cost. Teams without a budget are unchanged: no cost for an incomplete stream.
 - Prices are a snapshot; whoever runs the gateway keeps the table current. A wrong or missing
   price is visible: every real entry says where it came from and when.

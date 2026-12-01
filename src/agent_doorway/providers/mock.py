@@ -26,6 +26,7 @@ from agent_doorway.providers.base import (
     StopReason,
     StreamEnd,
     StreamEvent,
+    StreamStart,
     TextDelta,
     ToolCall,
     ToolCallEvent,
@@ -96,10 +97,12 @@ class MockProvider:
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
         await self._inject(request.model)
         if (call := _tool_call(request)) is not None:
+            yield StreamStart(_input_tokens(request))
             yield ToolCallEvent(call)
             yield StreamEnd("tool_use", Usage(_input_tokens(request), _call_tokens(call)))
             return
         words, stop, usage = self._reply(request)
+        yield StreamStart(usage.input_tokens)  # like Anthropic: the input count comes first
         for i, word in enumerate(words):
             yield TextDelta(text=word if i == 0 else f" {word}")
             if request.model == "mock-cut":

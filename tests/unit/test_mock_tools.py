@@ -7,6 +7,7 @@ from agent_doorway.providers.base import (
     Message,
     StreamEnd,
     StreamEvent,
+    StreamStart,
     ToolCall,
     ToolCallEvent,
     ToolDef,
@@ -40,7 +41,8 @@ def test_mock_stream_emits_tool_call_event_then_end() -> None:
         marker = '/tool orders__lookup {"order_id": "KO-1"}'
         return [event async for event in MockProvider().stream(ask(marker))]
 
-    events = anyio.run(collect)
+    start, *events = anyio.run(collect)
+    assert isinstance(start, StreamStart)  # the input count comes first
     assert len(events) == 2
     assert events[0] == ToolCallEvent(
         ToolCall("call_mock_1", "orders__lookup", {"order_id": "KO-1"})

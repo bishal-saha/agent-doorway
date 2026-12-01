@@ -363,7 +363,9 @@ async def chat_completions(
     if body.stream:
         events, served = await dispatcher.stream(canonical)
         events = checked_stream(request, principal, canonical, events)
-        events = metered_stream(request, principal, body.model, served, task, events)
+        events = metered_stream(
+            request, principal, body.model, served, task, events, canonical.max_tokens
+        )
         policy_headers = {**policy_headers, **metering_headers(None, task)}
         include_usage = body.stream_options is not None and body.stream_options.include_usage
         return StreamingResponse(

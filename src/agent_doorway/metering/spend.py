@@ -1,10 +1,15 @@
 """How much a team has spent this month: a fast Redis counter, with Postgres as the truth.
 
-The counter is only an index of ``usage_records``. When it is missing (first use this month, or
-Redis was emptied) it is seeded once from the Postgres sum, never started from zero, which would
-let a team spend its budget twice. ``add`` only increments an existing counter: if there is none,
-the next ``spent`` seeds it from Postgres, which already includes the new record. When Redis fails,
-``FallbackSpendTracker`` answers from Postgres, so an outage never lets a team overspend.
+The counter is only an index of ``usage_records``. When it is missing it is seeded from the
+Postgres sum, never started from zero, which would let a team spend its budget twice. ``add`` only
+increments an existing counter: if there is none, the next ``spent`` seeds it from Postgres, which
+already includes the new record.
+
+The counter can still drift from Postgres: an ``add`` lost to a Redis error or a cancelled request,
+or a seed racing a concurrent ``add`` (the add lands before the seed and is lost, or after a seed
+that already counted it and is counted twice). So the counter lives only ``COUNTER_TTL`` seconds and
+is then re-seeded: any drift lasts a minute, not the rest of the month. A failed ``add`` also drops
+the counter at once. When Redis fails, ``FallbackSpendTracker`` answers from Postgres.
 """
 
 import uuid
@@ -21,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agent_doorway.db.models import UsageRecord
 
 SqlSpent = Callable[[uuid.UUID, str], Awaitable[int]]
-COUNTER_TTL = 40 * 24 * 3600  # a month and a bit: old months expire by themselves
+COUNTER_TTL = 60  # seconds; bounds how long any drift from Postgres can last (one SUM a minute)
 
 # Increment only if the counter exists; otherwise leave it to be seeded from Postgres.
 ADD_IF_EXISTS = """
@@ -101,9 +106,13 @@ class RedisSpendTracker:
     async def add(self, team_id: uuid.UUID, month: str, micros: int) -> None:
         await self._add(keys=[self._key(team_id, month)], args=[micros])
 
+    async def forget(self, team_id: uuid.UUID, month: str) -> None:
+        """Drop the counter, so the next read re-seeds it from Postgres."""
+        await self._redis.delete(self._key(team_id, month))
+
 
 class FallbackSpendTracker:
-    def __init__(self, primary: SpendTracker, sql: SqlSpent) -> None:
+    def __init__(self, primary: RedisSpendTracker, sql: SqlSpent) -> None:
         self._primary = primary
         self._sql = sql
 
@@ -117,4 +126,9 @@ class FallbackSpendTracker:
         try:
             await self._primary.add(team_id, month, micros)
         except (RedisError, OSError):
-            pass  # Postgres already has the record; the counter re-seeds from it
+            # Postgres has the record but the counter doesn't: drop it so the next read re-seeds.
+            # If Redis is still failing, the counter expires within COUNTER_TTL anyway.
+            try:
+                await self._primary.forget(team_id, month)
+            except (RedisError, OSError):
+                pass

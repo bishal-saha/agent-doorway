@@ -61,6 +61,14 @@ class Budget(_Strict):
         # YAML reads 25.50 as a float; going through str keeps what the author wrote.
         return str(value) if isinstance(value, float) else value
 
+    @field_validator("monthly_usd")
+    @classmethod
+    def _at_least_a_micro_dollar(cls, value: Decimal) -> Decimal:
+        # Spend is counted in whole micro-dollars; a smaller budget would be a limit of zero.
+        if value < Decimal("0.000001"):
+            raise ValueError("monthly_usd must be at least 0.000001 (one micro-dollar)")
+        return value
+
 
 class TeamPolicy(_Strict):
     # None: the team inherits the tenant's models. Tools are deny-by-default (enforced in phase 5).

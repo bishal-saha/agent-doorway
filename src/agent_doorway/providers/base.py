@@ -92,6 +92,18 @@ class TextDelta:
 
 
 @dataclass(frozen=True)
+class StreamStart:
+    """The input token count, from a provider that reports it when a stream starts (Anthropic).
+
+    Sent just before the first content event, never earlier, so retries and fallback (which end
+    at a stream's first event) still cover everything up to the first content. Used to charge a
+    stream that is cut short before its ``StreamEnd`` (ADR 0008). Not every provider sends it.
+    """
+
+    input_tokens: int
+
+
+@dataclass(frozen=True)
 class StreamEnd:
     stop_reason: StopReason
     usage: Usage
@@ -105,7 +117,7 @@ class ToolCallEvent:
     call: ToolCall
 
 
-StreamEvent = TextDelta | ToolCallEvent | StreamEnd
+StreamEvent = StreamStart | TextDelta | ToolCallEvent | StreamEnd
 
 
 class ProviderError(Exception):

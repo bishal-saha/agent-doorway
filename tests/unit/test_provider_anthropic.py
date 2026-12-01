@@ -12,6 +12,7 @@ from agent_doorway.providers.base import (
     Message,
     ProviderError,
     StreamEnd,
+    StreamStart,
     TextDelta,
     Usage,
 )
@@ -117,7 +118,10 @@ async def test_stream_parses_events() -> None:
         return httpx2.Response(200, text=STREAM, headers={"content-type": "text/event-stream"})
 
     events = [event async for event in provider(handler).stream(REQUEST)]
+    # The input count from message_start comes just before the first content, so a stream cut
+    # short can still be charged for its input (ADR 0008).
     assert events == [
+        StreamStart(input_tokens=12),
         TextDelta("It ships"),
         TextDelta(" tomorrow."),
         StreamEnd(stop_reason="max_tokens", usage=Usage(input_tokens=12, output_tokens=5)),

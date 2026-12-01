@@ -166,7 +166,9 @@ async def test_stream_disconnect_records_incomplete_once() -> None:
     wrapped = record_stream(
         upstream(),  # type: ignore[arg-type]
         recorder=recorder,
-        build=lambda usage, status: event(status=status, input_tokens=usage and usage.input_tokens),
+        build=lambda usage, status, _: event(
+            status=status, input_tokens=usage and usage.input_tokens
+        ),
     )
     assert await anext(wrapped) == TextDelta("one")
     await wrapped.aclose()
@@ -183,7 +185,7 @@ async def test_stream_record_after_end_is_complete_with_usage() -> None:
 
     seen: list[Any] = []
 
-    def build(usage: Usage | None, status: str) -> UsageEvent:
+    def build(usage: Usage | None, status: str, _: int | None) -> UsageEvent:
         seen.append(usage)
         return event(status=status)
 
@@ -251,3 +253,28 @@ def test_logs_have_no_prompt_text_with_metering(
     caplog.set_level(logging.DEBUG, logger="agent_doorway")
     client.post(CHAT, json=body(CHAT), headers={**auth_headers, "X-Task-Id": "t-1"})
     assert "where is my order" not in caplog.text
+
+
+async def test_stream_record_survives_failing_close() -> None:
+    # Tearing down the upstream after a disconnect can raise; the call must still be recorded.
+    recorder = MemoryUsageRecorder()
+
+    class Upstream:
+        def __aiter__(self) -> "Upstream":
+            return self
+
+        async def __anext__(self) -> StreamEvent:
+            return TextDelta("one")
+
+        async def aclose(self) -> None:
+            raise OSError("connection reset while closing")
+
+    wrapped = record_stream(
+        Upstream(),
+        recorder=recorder,
+        build=lambda usage, status, _: event(status=status),
+    )
+    assert await anext(wrapped) == TextDelta("one")
+    with pytest.raises(OSError):
+        await wrapped.aclose()
+    assert [e.status for e in recorder.events] == ["incomplete"]

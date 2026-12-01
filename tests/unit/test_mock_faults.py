@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from agent_doorway.providers.base import ChatRequest, Message, ProviderError, TextDelta
+from agent_doorway.providers.base import ChatRequest, Message, ProviderError, StreamStart, TextDelta
 from agent_doorway.providers.mock import MockProvider
 
 pytestmark = pytest.mark.anyio
@@ -48,7 +48,7 @@ async def test_cut_mode_fails_mid_stream() -> None:
     with pytest.raises(ProviderError) as info:
         async for event in MockProvider().stream(request("mock-cut")):
             events.append(event)
-    assert events == [TextDelta("Mock")]
+    assert events == [StreamStart(4), TextDelta("Mock")]  # the input count comes first
     assert info.value.retryable
 
 

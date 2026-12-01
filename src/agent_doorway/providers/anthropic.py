@@ -13,6 +13,7 @@ from agent_doorway.providers.base import (
     StopReason,
     StreamEnd,
     StreamEvent,
+    StreamStart,
     TextDelta,
     ToolCall,
     ToolCallEvent,
@@ -136,6 +137,7 @@ class AnthropicProvider(HttpProvider):
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
         input_tokens = output_tokens = 0
+        started = False  # StreamStart sent (just before the first content)
         reason: StopReason = "end_turn"
         # Tool calls arrive as a tool_use block start, then input JSON in fragments, then a stop.
         # Each one is held until it is complete, so the gateway never passes on a partial call.
@@ -161,6 +163,9 @@ class AnthropicProvider(HttpProvider):
                         if block["type"] == "tool_use":
                             open_calls[data["index"]] = (block["id"], block["name"], [])
                     elif event == "content_block_delta" and data["delta"]["type"] == "text_delta":
+                        if not started:
+                            started = True
+                            yield StreamStart(input_tokens)
                         yield TextDelta(text=data["delta"]["text"])
                     elif (
                         event == "content_block_delta"
@@ -169,7 +174,11 @@ class AnthropicProvider(HttpProvider):
                         open_calls[data["index"]][2].append(data["delta"]["partial_json"])
                     elif event == "content_block_stop" and data["index"] in open_calls:
                         call_id, name, parts = open_calls.pop(data["index"])
-                        yield ToolCallEvent(ToolCall(call_id, name, self._tool_input(parts)))
+                        call = ToolCall(call_id, name, self._tool_input(parts))
+                        if not started:
+                            started = True
+                            yield StreamStart(input_tokens)
+                        yield ToolCallEvent(call)
                     elif event == "message_delta":
                         reason = stop_reason(data["delta"].get("stop_reason"))
                         # Usage in message_delta is cumulative, so it replaces what we had.

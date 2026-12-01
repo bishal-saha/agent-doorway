@@ -13,6 +13,7 @@ disconnect can't skip it, and bounded to 2 seconds, so a slow database can't hol
 
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import anyio
@@ -24,8 +25,9 @@ from agent_doorway.metering.budget import budget_check
 from agent_doorway.metering.prices import PriceTable, cost_micros, usd
 from agent_doorway.metering.spend import SpendTracker, month_key
 from agent_doorway.metering.usage import UsageEvent, UsageRecorder, UsageStatus
+from agent_doorway.policy.model import Budget
 from agent_doorway.policy.store import PolicyStore
-from agent_doorway.providers.base import StreamEnd, StreamEvent, Usage
+from agent_doorway.providers.base import StreamEnd, StreamEvent, StreamStart, Usage
 from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.dispatch import Served
 
@@ -84,19 +86,24 @@ def metering_headers(event: UsageEvent | None, task: str | None) -> dict[str, st
     return headers
 
 
+def team_budget(request: Request, principal: Principal) -> Budget | None:
+    store: PolicyStore = request.app.state.policies
+    team = store.get(principal.tenant_slug).teams.get(principal.team_slug)
+    return team.budget if team is not None else None
+
+
 async def check_budget(request: Request, principal: Principal, model: str) -> dict[str, str]:
     """Refuse (402) a team that has used its monthly budget; warn near it. Before dispatch."""
     state = request.app.state
-    store: PolicyStore = state.policies
-    team = store.get(principal.tenant_slug).teams.get(principal.team_slug)
-    if team is None or team.budget is None:
+    budget = team_budget(request, principal)
+    if budget is None:
         return {}
     router: ProviderRouter = state.providers
     prices: PriceTable = state.prices
     chain = [(target.model, prices.price(target.model)) for target in router.resolve(model)]
     spend: SpendTracker = state.spend
     spent = await spend.spent(principal.team_id, month_key(datetime.now(UTC)))
-    decision = budget_check(team.budget, spent, chain, principal.tenant_slug, principal.team_slug)
+    decision = budget_check(budget, spent, chain, principal.tenant_slug, principal.team_slug)
     if decision.action == "refuse":
         rule = decision.rule or "budget"
         raise GatewayError(402, "budget", decision.message, headers={"X-Doorway-Rules": rule})
@@ -124,22 +131,33 @@ async def record_stream(
     events: AsyncIterator[StreamEvent],
     *,
     recorder: UsageRecorder,
-    build: Callable[[Usage | None, UsageStatus], UsageEvent],
+    build: Callable[[Usage | None, UsageStatus, int | None], UsageEvent],
     spend: SpendTracker | None = None,
 ) -> AsyncGenerator[StreamEvent]:
+    """``build(usage, status, input_tokens)``: ``input_tokens`` is what a ``StreamStart`` reported
+    (or None), for charging a stream that ends early."""
     usage: Usage | None = None
+    input_tokens: int | None = None
     complete = False
     try:
         async for event in events:
+            if isinstance(event, StreamStart):
+                input_tokens = event.input_tokens
+                continue  # bookkeeping only: the endpoints never see it
             if isinstance(event, StreamEnd):
                 usage, complete = event.usage, True
             yield event
     finally:
-        closer = getattr(events, "aclose", None)
-        if closer is not None:
-            with anyio.CancelScope(shield=True):
-                await closer()
-        await settle(recorder, build(usage, "complete" if complete else "incomplete"), spend)
+        try:
+            closer = getattr(events, "aclose", None)
+            if closer is not None:
+                # Closing the upstream may raise or hang (a reset connection after a
+                # disconnect): bounded, and the record below is written either way.
+                with anyio.CancelScope(shield=True), anyio.move_on_after(SETTLE_SECONDS):
+                    await closer()
+        finally:
+            status: UsageStatus = "complete" if complete else "incomplete"
+            await settle(recorder, build(usage, status, input_tokens), spend)
 
 
 def metered_stream(
@@ -149,14 +167,27 @@ def metered_stream(
     served: Served,
     task: str | None,
     events: AsyncIterator[StreamEvent],
+    max_tokens: int,
 ) -> AsyncGenerator[StreamEvent]:
-    """The endpoint's event stream, recorded exactly once when it ends."""
-    state = request.app.state
+    """The endpoint's event stream, recorded exactly once when it ends.
 
-    def build(usage: Usage | None, status: UsageStatus) -> UsageEvent:
-        return usage_event(
+    A stream that ends early has no usage from the provider. For a team with a budget it is
+    charged the worst case: the input tokens reported at the start (when the provider reports
+    them) plus the ``max_tokens`` the gateway sent, so abandoning streams can't get past a budget.
+    """
+    state = request.app.state
+    budgeted = team_budget(request, principal) is not None
+
+    def build(usage: Usage | None, status: UsageStatus, input_tokens: int | None) -> UsageEvent:
+        event = usage_event(
             principal, requested_model, served, usage, state.prices, status, True, task
         )
+        if status == "complete" or not budgeted:
+            return event
+        price = state.prices.price(served.model)
+        worst = Usage(input_tokens or 0, max_tokens)
+        cost = cost_micros(price, worst) if price is not None else None
+        return replace(event, input_tokens=input_tokens, cost_micros=cost)
 
     return record_stream(events, recorder=state.usage, build=build, spend=state.spend)
 

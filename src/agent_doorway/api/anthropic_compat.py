@@ -267,7 +267,7 @@ async def stream_body(
                 yield emit("content_block_delta", index=index, delta=delta)
                 yield emit("content_block_stop", index=index)
                 index += 1
-            else:
+            elif isinstance(event, StreamEnd):
                 end = event
     except ProviderError as exc:
         # Too late for an HTTP status: the Anthropic stream format has an "error" event for this.
@@ -306,7 +306,9 @@ async def messages(
     if body.stream:
         events, served = await dispatcher.stream(canonical)
         events = checked_stream(request, principal, canonical, events)
-        events = metered_stream(request, principal, body.model, served, task, events)
+        events = metered_stream(
+            request, principal, body.model, served, task, events, canonical.max_tokens
+        )
         policy_headers = {**policy_headers, **metering_headers(None, task)}
         return StreamingResponse(
             stream_body(events, message_id, served.model),
