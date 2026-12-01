@@ -78,3 +78,56 @@ async def test_anthropic_sdk_disallowed_model_raises_permission_denied(
             max_tokens=100,
             messages=MESSAGES,  # type: ignore[arg-type]
         )
+
+
+async def test_anthropic_sdk_tool_round_trip(
+    http_client: httpx2.AsyncClient, test_key: str
+) -> None:
+    client = sdk(http_client, test_key)
+    tools = [
+        {
+            "name": "orders__lookup",
+            "description": "Find an order",
+            "input_schema": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+            },
+        }
+    ]
+    ask = {"role": "user", "content": '/tool orders__lookup {"order_id": "KO-1"}'}
+    first = await client.messages.create(
+        model="mock",
+        max_tokens=100,
+        messages=[ask],  # type: ignore[list-item]
+        tools=tools,  # type: ignore[arg-type]
+    )
+    assert first.stop_reason == "tool_use"
+    use = first.content[0]
+    assert use.type == "tool_use"
+    assert (use.name, use.input) == ("orders__lookup", {"order_id": "KO-1"})
+    result = {"type": "tool_result", "tool_use_id": use.id, "content": "shipped on Monday"}
+    second = await client.messages.create(
+        model="mock",
+        max_tokens=100,
+        messages=[  # type: ignore[list-item]
+            ask,
+            {"role": "assistant", "content": [block.model_dump() for block in first.content]},
+            {"role": "user", "content": [result]},
+        ],
+        tools=tools,  # type: ignore[arg-type]
+    )
+    reply = second.content[0]
+    assert reply.type == "text"
+    assert reply.text == "Mock reply to tool results: shipped on Monday"
+    async with client.messages.stream(
+        model="mock",
+        max_tokens=100,
+        messages=[ask],  # type: ignore[list-item]
+        tools=tools,  # type: ignore[arg-type]
+    ) as stream:
+        final = await stream.get_final_message()
+    assert final.stop_reason == "tool_use"
+    block = final.content[0]
+    assert block.type == "tool_use"
+    assert block.input == {"order_id": "KO-1"}

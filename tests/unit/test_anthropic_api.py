@@ -63,10 +63,14 @@ def test_image_block_rejected(client: TestClient, auth_headers: dict[str, str]) 
     assert response.json()["error"]["type"] == "invalid_request_error"
 
 
-def test_tools_rejected(client: TestClient, auth_headers: dict[str, str]) -> None:
-    response = post(client, auth_headers, tools=[{"name": "refund", "input_schema": {}}])
+def test_custom_tool_without_input_schema_rejected(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    response = post(client, auth_headers, tools=[{"name": "refund"}])
     assert response.status_code == 400
-    assert "Tool" in response.json()["error"]["message"]
+    assert response.json()["error"]["message"] == (
+        "tools[0].input_schema: required for a custom tool."
+    )
 
 
 @pytest.mark.parametrize("max_tokens", [0, -1])
@@ -81,7 +85,6 @@ def test_max_tokens_must_be_positive(
     [
         {"stop_sequences": ["END"]},
         {"thinking": {"type": "enabled", "budget_tokens": 1024}},
-        {"tool_choice": {"type": "auto"}},
         {"top_k": 5},
         {"top_p": 0.5},
     ],

@@ -14,7 +14,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_doorway.api.errors import (
-    GatewayError,
     anthropic_error_body,
     from_provider_error,
     refuse_unsupported,
@@ -22,6 +21,13 @@ from agent_doorway.api.errors import (
 from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
+from agent_doorway.api.tool_wire import (
+    bad_request,
+    check_depth,
+    check_input_schema,
+    compact_json,
+    validate_tool_name,
+)
 from agent_doorway.auth.principal import Principal
 from agent_doorway.providers.base import (
     ChatRequest,
@@ -31,6 +37,11 @@ from agent_doorway.providers.base import (
     StreamEnd,
     StreamEvent,
     TextDelta,
+    ToolCall,
+    ToolCallEvent,
+    ToolChoice,
+    ToolDef,
+    ToolResult,
 )
 from agent_doorway.reliability.dispatch import Dispatcher
 
@@ -42,17 +53,49 @@ class TextBlock(BaseModel):
     text: str
 
 
+class ToolUseBlock(BaseModel):
+    type: Literal["tool_use"]
+    id: str
+    name: str
+    input: dict[str, Any]
+
+
+class ToolResultBlock(BaseModel):
+    type: Literal["tool_result"]
+    tool_use_id: str
+    content: str | list[TextBlock] = ""
+    is_error: bool = False
+
+
+# Any other block type (images, documents, thinking) fails validation: a clear 400.
+ContentBlock = Annotated[TextBlock | ToolUseBlock | ToolResultBlock, Field(discriminator="type")]
+
+
 def _text(content: str | list[TextBlock]) -> str:
     return content if isinstance(content, str) else "".join(block.text for block in content)
 
 
 class AnthropicMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str | list[TextBlock]
+    content: str | list[ContentBlock]
 
 
-# Fields that change the answer and that phase 2 can't honour: refused, never silently dropped.
-UNSUPPORTED = ("stop_sequences", "thinking", "tool_choice", "top_k", "top_p")
+class AnthropicTool(BaseModel):
+    # Server tools (web search, code execution...) carry a versioned `type`; custom tools don't.
+    type: str | None = None
+    name: str
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+
+
+class AnthropicToolChoice(BaseModel):
+    type: Literal["auto", "any", "none", "tool"]
+    name: str | None = None
+    disable_parallel_tool_use: bool | None = None
+
+
+# Fields that change the answer and that the gateway can't honour yet: refused, never dropped.
+UNSUPPORTED = ("stop_sequences", "thinking", "top_k", "top_p")
 
 
 class MessagesRequest(BaseModel):
@@ -65,20 +108,95 @@ class MessagesRequest(BaseModel):
     system: str | list[TextBlock] | None = None
     temperature: float | None = Field(default=None, ge=0, le=1)
     stream: bool = False
-    tools: list[Any] | None = None  # refused clearly rather than dropped silently
+    tools: list[AnthropicTool] | None = None
+    tool_choice: AnthropicToolChoice | None = None
+
+
+def _tool(index: int, tool: AnthropicTool) -> ToolDef:
+    where = f"tools[{index}]"
+    if tool.type not in (None, "custom"):
+        raise bad_request(f"{where}: only custom tools are supported, not server tools.")
+    name = validate_tool_name(tool.name, f"{where}.name")
+    if tool.input_schema is None:
+        raise bad_request(f"{where}.input_schema: required for a custom tool.")
+    check_input_schema(tool.input_schema, f"{where}.input_schema")
+    return ToolDef(name, tool.description, tool.input_schema)
+
+
+def _choice(choice: AnthropicToolChoice | None) -> ToolChoice | None:
+    if choice is None:
+        return None
+    if choice.disable_parallel_tool_use:
+        raise bad_request("'disable_parallel_tool_use' is not supported yet.")
+    if choice.type == "tool":
+        if choice.name is None:
+            raise bad_request("tool_choice.name: required when type is 'tool'.")
+        return ToolChoice("tool", validate_tool_name(choice.name, "tool_choice.name"))
+    return ToolChoice(choice.type)
+
+
+def _message(index: int, m: AnthropicMessage, open_calls: set[str]) -> Message:
+    """One turn. tool_use blocks belong to assistant turns, tool_result blocks to user turns, and a
+    result must answer a tool_use from the assistant turn just before it."""
+    if isinstance(m.content, str):
+        return Message(m.role, m.content)
+    texts: list[str] = []
+    calls: list[ToolCall] = []
+    results: list[ToolResult] = []
+    for j, block in enumerate(m.content):
+        where = f"messages[{index}].content[{j}]"
+        if isinstance(block, TextBlock):
+            texts.append(block.text)
+        elif isinstance(block, ToolUseBlock):
+            if m.role != "assistant":
+                raise bad_request(f"{where}: tool_use blocks belong in assistant messages.")
+            check_depth(block.input, f"{where}.input")
+            name = validate_tool_name(block.name, f"{where}.name")
+            calls.append(ToolCall(block.id, name, block.input))
+        else:
+            if m.role != "user":
+                raise bad_request(f"{where}: tool_result blocks belong in user messages.")
+            if block.tool_use_id not in open_calls:
+                raise bad_request(
+                    f"{where}.tool_use_id does not match a tool_use in the preceding "
+                    "assistant message."
+                )
+            results.append(ToolResult(block.tool_use_id, _text(block.content), block.is_error))
+    return Message(m.role, "".join(texts), tool_calls=tuple(calls), tool_results=tuple(results))
 
 
 def to_canonical(body: MessagesRequest) -> ChatRequest:
-    if body.tools:
-        raise GatewayError(400, "invalid_request", "Tool use is not supported yet.")
     refuse_unsupported(body.model_extra, UNSUPPORTED)
+    tools = tuple(_tool(i, tool) for i, tool in enumerate(body.tools or ()))
+    messages: list[Message] = []
+    open_calls: set[str] = set()
+    for index, m in enumerate(body.messages):
+        message = _message(index, m, open_calls)
+        open_calls = {call.id for call in message.tool_calls}
+        messages.append(message)
     return ChatRequest(
         model=body.model,
-        messages=tuple(Message(role=m.role, content=_text(m.content)) for m in body.messages),
+        messages=tuple(messages),
         max_tokens=body.max_tokens,
         system=_text(body.system) if body.system is not None else None,
         temperature=body.temperature,
+        tools=tools,
+        tool_choice=_choice(body.tool_choice),
     )
+
+
+def tool_use_block(call: ToolCall) -> dict[str, Any]:
+    return {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+
+
+def _content(response: ChatResponse) -> list[dict[str, Any]]:
+    # A turn that only calls tools has no text block, as in the Anthropic API.
+    text = (
+        [{"type": "text", "text": response.text}]
+        if response.text or not response.tool_calls
+        else []
+    )
+    return text + [tool_use_block(call) for call in response.tool_calls]
 
 
 def message_body(message_id: str, response: ChatResponse) -> dict[str, Any]:
@@ -87,7 +205,7 @@ def message_body(message_id: str, response: ChatResponse) -> dict[str, Any]:
         "type": "message",
         "role": "assistant",
         "model": response.model,
-        "content": [{"type": "text", "text": response.text}],
+        "content": _content(response),
         "stop_reason": response.stop_reason,
         "stop_sequence": None,
         "usage": {
@@ -116,12 +234,32 @@ async def stream_body(
             "usage": {"input_tokens": 0, "output_tokens": 0},
         }
         yield emit("message_start", message=start)
-        yield emit("content_block_start", index=0, content_block={"type": "text", "text": ""})
+        # Blocks are numbered across text and tool calls; a text block opens with its first text
+        # and closes before a tool block opens.
+        index, text_open = 0, False
         async for event in events:
             if isinstance(event, TextDelta):
+                if not text_open:
+                    block = {"type": "text", "text": ""}
+                    yield emit("content_block_start", index=index, content_block=block)
+                    text_open = True
                 delta = {"type": "text_delta", "text": event.text}
-                yield emit("content_block_delta", index=0, delta=delta)
-            elif isinstance(event, StreamEnd):
+                yield emit("content_block_delta", index=index, delta=delta)
+            elif isinstance(event, ToolCallEvent):
+                if text_open:
+                    yield emit("content_block_stop", index=index)
+                    index, text_open = index + 1, False
+                # The input arrives in the delta below, as in the Anthropic stream format.
+                tool_block: dict[str, Any] = {**tool_use_block(event.call), "input": {}}
+                yield emit("content_block_start", index=index, content_block=tool_block)
+                delta = {
+                    "type": "input_json_delta",
+                    "partial_json": compact_json(event.call.arguments),
+                }
+                yield emit("content_block_delta", index=index, delta=delta)
+                yield emit("content_block_stop", index=index)
+                index += 1
+            else:
                 end = event
     except ProviderError as exc:
         # Too late for an HTTP status: the Anthropic stream format has an "error" event for this.
@@ -132,7 +270,8 @@ async def stream_body(
         await events.aclose()
     if end is None:
         return
-    yield emit("content_block_stop", index=0)
+    if text_open:
+        yield emit("content_block_stop", index=index)
     # The canonical stream reports usage at the end, so input tokens travel here too.
     usage = {"input_tokens": end.usage.input_tokens, "output_tokens": end.usage.output_tokens}
     yield emit(
