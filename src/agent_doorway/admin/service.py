@@ -37,6 +37,10 @@ class AlreadyExists(AdminError):
     pass
 
 
+class Conflict(AdminError):
+    """The request is fine, but the gateway is not set up for it (HTTP 409)."""
+
+
 @dataclass(frozen=True)
 class TenantInfo:
     id: uuid.UUID

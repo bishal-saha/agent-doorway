@@ -97,3 +97,39 @@ def test_demo_capture_levels_differ() -> None:
         "redacted",
         "full",
     ]
+
+
+def test_apply_calls_the_service_layer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+    from typing import Any
+
+    from agent_doorway.admin import policies
+    from agent_doorway.cli import admin
+    from agent_doorway.config import Settings, get_settings
+
+    @asynccontextmanager
+    async def scope(_: Settings) -> AsyncIterator[Any]:
+        yield object()
+
+    seen: dict[str, Any] = {}
+
+    async def apply_policy(
+        _: Any, policy_dir: Any, tenant: str, text: str, actor: Any, now: Any
+    ) -> str:
+        seen.update(dir=policy_dir, tenant=tenant, text=text, actor=actor.prefix)
+        return "e" * 64
+
+    monkeypatch.setattr(admin, "session_scope", scope)
+    monkeypatch.setattr(policies, "apply_policy", apply_policy)
+    monkeypatch.setenv("DOORWAY_POLICY_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    source = tmp_path / "new.yaml"
+    source.write_text("version: 1\n")
+    try:
+        result = runner.invoke(app, ["policy", "apply", "acme", str(source)])
+    finally:
+        get_settings.cache_clear()
+    assert result.exit_code == 0, result.output
+    assert "Applied policy for tenant acme (sha256 eeeeeeeeeeee)." in result.stdout
+    assert seen == {"dir": tmp_path, "tenant": "acme", "text": "version: 1\n", "actor": "cli"}

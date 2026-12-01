@@ -105,6 +105,7 @@ async def test_update_and_delete_refused(
 
 
 async def test_cli_queries_and_tenants(sessions: async_sessionmaker[AsyncSession]) -> None:
+    from agent_doorway.admin.service import NotFound
     from agent_doorway.audit import queries
 
     acme, globex = await tenant(sessions, "acme"), await tenant(sessions, "globex")
@@ -114,7 +115,7 @@ async def test_cli_queries_and_tenants(sessions: async_sessionmaker[AsyncSession
     assert set(await log.tenants()) == {acme}
     async with sessions() as session:
         assert await queries.tenant_id(session, "acme") == acme
-        with pytest.raises(ValueError, match="No tenant 'nope'"):
+        with pytest.raises(NotFound, match="No tenant 'nope'"):
             await queries.tenant_id(session, "nope")
         everything = [row.seq async for row in queries.tenant_rows(session, acme)]
         only_t2 = [row.seq async for row in queries.tenant_rows(session, acme, "t-2")]

@@ -4,6 +4,7 @@ The gateway also checks every file at startup and on each reload, but finding a 
 before a commit is cheaper than finding it in a log line.
 """
 
+import uuid
 from pathlib import Path
 from typing import Annotated
 
@@ -33,3 +34,28 @@ def check(
             typer.echo(f"ok {path}")
     if failed:
         raise typer.Exit(1)
+
+
+@policy_app.command("apply")
+def apply(
+    tenant: Annotated[str, typer.Argument(help="Tenant slug.")],
+    file: Annotated[Path, typer.Argument(help="The policy file to apply.")],
+) -> None:
+    """Validate a policy, record it in the tenant's audit chain, and make it the tenant's policy
+    (in DOORWAY_POLICY_DIR; the gateway reloads it)."""
+    from datetime import UTC, datetime
+
+    from agent_doorway.admin import policies
+    from agent_doorway.admin.admin_keys import AdminPrincipal
+    from agent_doorway.cli.admin import run
+    from agent_doorway.cli.common import load_settings_or_exit
+
+    settings = load_settings_or_exit()
+    text = file.read_text()
+    actor = AdminPrincipal(id=uuid.UUID(int=0), prefix="cli", name="doorway CLI")
+    digest = run(
+        lambda s: policies.apply_policy(
+            s, settings.policy_dir, tenant, text, actor, datetime.now(UTC)
+        )
+    )
+    typer.echo(f"Applied policy for tenant {tenant} (sha256 {digest[:12]}).")

@@ -5,7 +5,6 @@ row and no end row are warnings (exit 0) unless ``--strict``. Rows are shown wit
 metadata only: the log never holds prompt or response text.
 """
 
-import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -14,17 +13,14 @@ import typer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_doorway.audit import queries
-from agent_doorway.audit.chain import AuditRow, ChainReport, ChainVerifier, Problem
+from agent_doorway.audit.chain import AuditRow
 from agent_doorway.audit.checkpoint import (
     Checkpoint,
-    check_against_checkpoints,
     generate_keypair,
-    load_public_key,
     load_signing_key,
-    public_path,
-    read_checkpoints,
     write_checkpoint,
 )
+from agent_doorway.audit.verify import public_key_file, verify_tenant
 from agent_doorway.cli.admin import run
 from agent_doorway.cli.common import load_settings_or_exit
 from agent_doorway.metering.prices import usd
@@ -78,15 +74,6 @@ def checkpoint(tenant: Tenant) -> None:
         typer.echo(f"Checkpoint for tenant {tenant} signed at seq {written.seq}.")
 
 
-def _public_key_file() -> Path | None:
-    settings = load_settings_or_exit()
-    if settings.audit_public_key_file is not None:
-        return settings.audit_public_key_file
-    if settings.audit_signing_key_file is not None:
-        return public_path(settings.audit_signing_key_file)
-    return None
-
-
 @audit_app.command("verify")
 def verify(
     tenant: Tenant,
@@ -97,35 +84,22 @@ def verify(
 ) -> None:
     """Check the tenant's hash chain, and that it matches every signed checkpoint."""
     settings = load_settings_or_exit()
-    directory = settings.checkpoint_dir
-    key_file = _public_key_file()
-
-    async def work(
-        session: AsyncSession,
-    ) -> tuple[uuid.UUID, ChainReport, dict[int, str], list[Checkpoint]]:
-        found = await queries.tenant_id(session, tenant)
-        # Read once, before the rows: the gateway may sign a newer head while they stream, and a
-        # checkpoint read afterwards would have no row hash to compare with (a false alarm).
-        checkpoints = read_checkpoints(directory, found) if directory is not None else []
-        wanted = {c.seq for c in checkpoints}
-        verifier, hashes_at = ChainVerifier(), {}
-        async for row in queries.tenant_rows(session, found):
-            verifier.add(row)
-            if row.seq in wanted:
-                hashes_at[row.seq] = row.row_hash
-        report = verifier.finish(now=datetime.now(UTC), grace=timedelta(seconds=grace))
-        return found, report, hashes_at, checkpoints
-
-    found, report, hashes_at, checkpoints = run(work)
-    typer.echo(f"Chain for tenant {tenant}: {report.rows} rows, head seq {report.head_seq}.")
-    problems: list[Problem] = list(report.problems)
-    if checkpoints and key_file is not None and key_file.exists():
-        problems += check_against_checkpoints(
-            found, report, hashes_at, checkpoints, load_public_key(key_file)
+    result = run(
+        lambda session: verify_tenant(
+            session,
+            tenant,
+            checkpoint_dir=settings.checkpoint_dir,
+            public_key=public_key_file(settings),
+            grace=timedelta(seconds=grace),
+            now=datetime.now(UTC),
         )
-        typer.echo(f"Checkpoints: {len(checkpoints)}, latest at seq {checkpoints[-1].seq}.")
-    elif checkpoints:
-        count = len(checkpoints)
+    )
+    report, problems = result.report, result.problems
+    typer.echo(f"Chain for tenant {tenant}: {report.rows} rows, head seq {report.head_seq}.")
+    if result.checkpoints_checked:
+        typer.echo(f"Checkpoints: {result.checkpoints}, latest at seq {result.latest_checkpoint}.")
+    elif result.checkpoints:
+        count = result.checkpoints
         noun = "checkpoint was" if count == 1 else "checkpoints were"
         typer.echo(
             f"WARNING: {count} {noun} NOT checked: no public key (set "
@@ -134,7 +108,7 @@ def verify(
         )
     else:
         typer.echo(NO_CHECKPOINTS, err=True)
-    for problem in sorted(problems, key=lambda p: p.seq):
+    for problem in problems:
         typer.echo(f"PROBLEM seq {problem.seq}: {problem.kind} ({problem.detail})")
     if report.unfinished:
         count = len(report.unfinished)

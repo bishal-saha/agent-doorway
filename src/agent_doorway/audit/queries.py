@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agent_doorway.admin.service import NotFound
 from agent_doorway.audit.chain import GENESIS, AuditRow
 from agent_doorway.audit.log import from_db
 from agent_doorway.db.models import AuditEvent, AuditHead, Tenant
@@ -14,7 +15,7 @@ from agent_doorway.db.models import AuditEvent, AuditHead, Tenant
 async def tenant_id(session: AsyncSession, slug: str) -> uuid.UUID:
     found = await session.scalar(select(Tenant.id).where(Tenant.slug == slug))
     if found is None:
-        raise ValueError(f"No tenant {slug!r}.")
+        raise NotFound(f"No tenant {slug!r}.")
     return found
 
 

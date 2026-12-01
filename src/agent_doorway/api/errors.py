@@ -141,7 +141,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> Response:
-        if not request.url.path.startswith("/v1/"):
+        if not request.url.path.startswith(("/v1/", "/admin/api/")):
             return await request_validation_exception_handler(request, exc)
         # Field location and message only: the offending input is never echoed back.
         first = exc.errors()[0]

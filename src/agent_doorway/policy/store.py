@@ -59,6 +59,11 @@ class PolicyStore:
         self._clock = clock
         self._entries: dict[str, _Entry] = {}
 
+    @property
+    def directory(self) -> Path | None:
+        """Where the policy files are (None: every tenant gets the built-in default)."""
+        return self._directory
+
     def get(self, tenant_slug: str) -> Policy:
         """The policy for a tenant. Never raises: a missing or broken file falls back."""
         directory = self._directory

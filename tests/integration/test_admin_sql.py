@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -90,3 +91,66 @@ async def test_admin_change_rolled_back_when_audit_fails(
             await service.create_key(session, "acme", "support", "bot", actor=actor)
     async with sessions() as session:
         assert await service.list_keys(session, "acme") == []  # the key was rolled back too
+
+
+async def test_budgets_blocks_and_policy_apply(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from agent_doorway.admin import policies, service, views
+    from agent_doorway.admin.admin_keys import AdminPrincipal
+    from agent_doorway.audit.log import AuditEntry, SqlAuditLog
+    from agent_doorway.metering.spend import month_key
+    from agent_doorway.metering.usage import SqlUsageRecorder, UsageEvent
+    from agent_doorway.policy.store import PolicyStore
+
+    async with sessions.begin() as session:
+        tenant = await service.create_tenant(session, "acme", "Acme")
+        team = await service.create_team(session, "acme", "budgeted")
+        key = await service.create_key(session, "acme", "budgeted", "bot")
+    (tmp_path / "acme.yaml").write_text(
+        "version: 1\nteams:\n  budgeted:\n    budget:\n      monthly_usd: 0.05\n"
+    )
+    store = PolicyStore(tmp_path)
+    principal_key = await service.SqlAuthenticator(sessions).authenticate(key.raw)
+    assert principal_key is not None
+    await SqlUsageRecorder(sessions).record(
+        UsageEvent(
+            tenant.id,
+            team.id,
+            principal_key.key_id,
+            None,
+            "mock",
+            "mock",
+            "mock",
+            4,
+            7,
+            18_000,
+            "v",
+            "complete",
+            False,
+        )
+    )
+    log = SqlAuditLog(sessions)
+    for n in range(3):
+        await log.append(
+            AuditEntry(
+                tenant_id=tenant.id, event="request.refused", action="block", status_code=403 + n
+            )
+        )
+    month = month_key(datetime.now(UTC))
+    async with sessions() as session:
+        rows = await views.budgets(session, store, "acme", month)
+        blocks = await views.recent_blocks(session, "acme", 2)
+    assert [(r.team, r.spent_usd, r.used_pct) for r in rows] == [("budgeted", Decimal("0.018"), 36)]
+    assert [b.seq for b in blocks] == [3, 2]
+    actor = AdminPrincipal(uuid.uuid4(), "dwa_0000aaaa", "ops")
+    async with sessions.begin() as session:
+        digest = await policies.apply_policy(
+            session, tmp_path, "acme", "version: 1\n", actor, datetime.now(UTC)
+        )
+    assert (tmp_path / "acme.yaml").read_text() == "version: 1\n"
+    last = [row async for row in log.rows(tenant.id)][-1]
+    assert last.event == "admin.policy_applied" and digest in (last.detail or "")
