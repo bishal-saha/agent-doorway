@@ -19,10 +19,13 @@ from agent_doorway.reliability.dispatch import AllTargetsFailed
 
 log = logging.getLogger(__name__)
 
-ErrorKind = Literal["authentication", "invalid_request", "not_found", "rate_limit", "upstream"]
+ErrorKind = Literal[
+    "authentication", "permission", "invalid_request", "not_found", "rate_limit", "upstream"
+]
 
 _TYPES: dict[ErrorKind, str] = {
     "authentication": "authentication_error",
+    "permission": "permission_error",
     "invalid_request": "invalid_request_error",
     "not_found": "not_found_error",
     "rate_limit": "rate_limit_error",

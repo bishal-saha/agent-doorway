@@ -1,8 +1,11 @@
 """The official Anthropic SDK works against the gateway by changing only base_url and api_key."""
 
+from collections.abc import Callable
+
 import anthropic
 import httpx2
 import pytest
+from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.anyio
 MESSAGES = [{"role": "user", "content": "where is my order"}]
@@ -61,4 +64,17 @@ async def test_anthropic_sdk_missing_max_tokens_is_bad_request(
             "/v1/messages",
             body={"model": "mock", "messages": MESSAGES},
             cast_to=anthropic.types.Message,
+        )
+
+
+async def test_anthropic_sdk_disallowed_model_raises_permission_denied(
+    make_client: Callable[..., TestClient], test_key: str
+) -> None:
+    app = make_client(policies={"acme": 'models: ["claude-*"]\n'}).app
+    http_client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app))
+    with pytest.raises(anthropic.PermissionDeniedError):
+        await sdk(http_client, test_key).messages.create(
+            model="mock",
+            max_tokens=100,
+            messages=MESSAGES,  # type: ignore[arg-type]
         )

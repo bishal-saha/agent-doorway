@@ -5,6 +5,7 @@ already in the environment needs no renaming.
 """
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
@@ -60,7 +61,15 @@ class Settings(BaseSettings):
     rate_limit_key_per_minute: int = Field(default=600, ge=0)
     rate_limit_tenant_per_minute: int = Field(default=3000, ge=0)
 
-    @field_validator("anthropic_api_key", "openai_api_key", "openai_base_url", mode="before")
+    # Policies (phase 4): a directory of <tenant-slug>.yaml files (+ optional _default.yaml).
+    # Unset: every tenant gets the built-in default (all models, guardrails standard, no redaction).
+    policy_dir: Path | None = None
+    # How often a policy file is re-checked for changes (hot reload), in seconds.
+    policy_reload_seconds: float = Field(default=2.0, gt=0, le=300)
+
+    @field_validator(
+        "anthropic_api_key", "openai_api_key", "openai_base_url", "policy_dir", mode="before"
+    )
     @classmethod
     def _empty_means_unset(cls, value: object) -> object:
         # "ANTHROPIC_API_KEY=" in a .env file means "not set", not "a key that is empty".

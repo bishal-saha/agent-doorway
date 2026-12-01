@@ -1,8 +1,11 @@
 """The official OpenAI SDK works against the gateway by changing only base_url and api_key."""
 
+from collections.abc import Callable
+
 import httpx2
 import openai
 import pytest
+from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.anyio
 MESSAGES = [{"role": "user", "content": "where is my order"}]
@@ -59,5 +62,17 @@ async def test_openai_sdk_unknown_model_raises_not_found(
     with pytest.raises(openai.NotFoundError):
         await sdk(http_client, test_key).chat.completions.create(
             model="claude-sonnet-5-5",
+            messages=MESSAGES,  # type: ignore[arg-type]
+        )
+
+
+async def test_openai_sdk_disallowed_model_raises_permission_denied(
+    make_client: Callable[..., TestClient], test_key: str
+) -> None:
+    app = make_client(policies={"acme": 'models: ["claude-*"]\n'}).app
+    http_client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app))
+    with pytest.raises(openai.PermissionDeniedError):
+        await sdk(http_client, test_key).chat.completions.create(
+            model="mock",
             messages=MESSAGES,  # type: ignore[arg-type]
         )

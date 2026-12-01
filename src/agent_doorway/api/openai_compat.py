@@ -19,6 +19,7 @@ from agent_doorway.api.errors import (
     openai_error_body,
     refuse_unsupported,
 )
+from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
 from agent_doorway.auth.principal import Principal
@@ -196,7 +197,7 @@ async def chat_completions(
     request: Request,
     principal: Annotated[Principal, Depends(enforce_rate_limit)],
 ) -> JSONResponse | StreamingResponse:
-    canonical = to_canonical(body)
+    canonical, policy_headers = apply_policy(request, principal, to_canonical(body))
     dispatcher: Dispatcher = request.app.state.dispatcher
     completion_id, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
     if body.stream:
@@ -205,8 +206,8 @@ async def chat_completions(
         return StreamingResponse(
             stream_body(events, completion_id, created, served.model, include_usage),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", **served_headers(served)},
+            headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
     body_out = completion_body(completion_id, created, response)
-    return JSONResponse(body_out, headers=served_headers(served))
+    return JSONResponse(body_out, headers={**served_headers(served), **policy_headers})

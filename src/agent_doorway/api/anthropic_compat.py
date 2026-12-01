@@ -19,6 +19,7 @@ from agent_doorway.api.errors import (
     from_provider_error,
     refuse_unsupported,
 )
+from agent_doorway.api.policy import apply_policy
 from agent_doorway.api.ratelimit import enforce_rate_limit
 from agent_doorway.api.streaming import served_headers, sse
 from agent_doorway.auth.principal import Principal
@@ -146,7 +147,7 @@ async def messages(
     request: Request,
     principal: Annotated[Principal, Depends(enforce_rate_limit)],
 ) -> JSONResponse | StreamingResponse:
-    canonical = to_canonical(body)
+    canonical, policy_headers = apply_policy(request, principal, to_canonical(body))
     dispatcher: Dispatcher = request.app.state.dispatcher
     message_id = f"msg_{uuid.uuid4().hex}"
     if body.stream:
@@ -154,7 +155,9 @@ async def messages(
         return StreamingResponse(
             stream_body(events, message_id, served.model),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", **served_headers(served)},
+            headers={"Cache-Control": "no-cache", **served_headers(served), **policy_headers},
         )
     response, served = await dispatcher.complete(canonical)
-    return JSONResponse(message_body(message_id, response), headers=served_headers(served))
+    return JSONResponse(
+        message_body(message_id, response), headers={**served_headers(served), **policy_headers}
+    )

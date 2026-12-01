@@ -106,3 +106,11 @@ def test_upstream_timeout_bounds(monkeypatch: pytest.MonkeyPatch, value: str) ->
 def test_model_routes_from_env_json(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOORWAY_MODEL_ROUTES", '{"smart": ["claude-sonnet-5-5", "mock"]}')
     assert make_settings().model_routes == {"smart": ["claude-sonnet-5-5", "mock"]}
+
+
+def test_empty_policy_dir_means_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Compose passes ${DOORWAY_POLICY_DIR:-}, an empty string, when the variable isn't set.
+    monkeypatch.setenv("DOORWAY_POLICY_DIR", "")
+    assert make_settings().policy_dir is None
+    monkeypatch.setenv("DOORWAY_POLICY_DIR", "/etc/doorway/policies")
+    assert str(make_settings().policy_dir) == "/etc/doorway/policies"

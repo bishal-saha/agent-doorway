@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from agent_doorway.api.app import create_app
 from agent_doorway.auth.principal import Principal
 from agent_doorway.config import Settings
+from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.mock import MockProvider
 from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.breaker import Breaker, BreakerConfig, MemoryBreaker
@@ -74,9 +75,14 @@ def auth_headers() -> dict[str, str]:
 
 
 @pytest.fixture
-def make_client(settings: Settings) -> Callable[..., TestClient]:
+def make_client(
+    settings: Settings, tmp_path_factory: pytest.TempPathFactory
+) -> Callable[..., TestClient]:
     """Build a test client. Swap the providers, breaker or keys, or override settings by name:
     ``make_client(router=..., keys={...}, rate_limit_key_per_minute=2)``.
+
+    ``policies={"acme": "guardrails:\n  level: strict\n"}`` writes policy files (by tenant slug,
+    or ``_default``) into a fresh directory; ``policy_store=...`` passes a ready-made store.
     """
 
     def make(
@@ -84,8 +90,15 @@ def make_client(settings: Settings) -> Callable[..., TestClient]:
         breaker: Breaker | None = None,
         keys: dict[str, Principal] | None = None,
         redis_reliability: bool = False,
+        policies: dict[str, str] | None = None,
+        policy_store: PolicyStore | None = None,
         **overrides: Any,
     ) -> TestClient:
+        if policies is not None:
+            directory = tmp_path_factory.mktemp("policies")
+            for name, text in policies.items():
+                (directory / f"{name}.yaml").write_text(text)
+            policy_store = PolicyStore(directory)
         # redis_reliability=True: use the production defaults (breaker and limiter in Redis).
         memory = not redis_reliability
         app = create_app(
@@ -95,6 +108,7 @@ def make_client(settings: Settings) -> Callable[..., TestClient]:
             router=router or ProviderRouter({"mock": MockProvider()}),
             breaker=breaker or (MemoryBreaker(BreakerConfig()) if memory else None),
             limiter=MemoryLimiter() if memory else None,
+            policy_store=policy_store,
         )
         return TestClient(app)
 

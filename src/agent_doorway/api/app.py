@@ -15,6 +15,7 @@ from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
+from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter, build_router
 from agent_doorway.reliability.breaker import Breaker, RedisBreaker
 from agent_doorway.reliability.dispatch import Dispatcher, breaker_config, retry_policy
@@ -31,8 +32,13 @@ def create_app(
     router: ProviderRouter | None = None,
     breaker: Breaker | None = None,
     limiter: RateLimiter | None = None,
+    policy_store: PolicyStore | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    if policy_store is None:
+        policy_store = PolicyStore(settings.policy_dir, settings.policy_reload_seconds)
+        # Fail fast: a broken policy file stops startup instead of being found by a request.
+        policy_store.load_all()
     owned_probes: list[PostgresProbe | RedisProbe] = []
     if probes is None:
         # Production default: probe the real dependencies, and close them on shutdown.
@@ -79,6 +85,7 @@ def create_app(
     app.state.providers = router
     app.state.dispatcher = Dispatcher(router, breaker, retry_policy(settings))
     app.state.limiter = limiter
+    app.state.policies = policy_store
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)
