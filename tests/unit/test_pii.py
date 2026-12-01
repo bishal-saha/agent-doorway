@@ -87,9 +87,11 @@ def test_order_ids_dates_amounts_not_redacted(text: str) -> None:
 )
 def test_redaction_is_fast_on_adversarial_input(text: str) -> None:
     # One 100 KB request must not stall the gateway (the email pattern was quadratic: ~9 s).
+    # Linear patterns take ~0.25 s here; 2 s leaves room for a busy machine and still fails
+    # clearly for a quadratic pattern.
     started = time.perf_counter()
     redact(text, ALL)
-    assert time.perf_counter() - started < 0.5
+    assert time.perf_counter() - started < 2.0
 
 
 def test_unicode_email_redacted() -> None:
