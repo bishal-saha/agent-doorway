@@ -1,4 +1,4 @@
-.PHONY: tools check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
+.PHONY: tools loadtest check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -55,4 +55,9 @@ demo-7:
 ## Pinned, checksum-verified dev tools (helm, kind, kubectl, k6, asciinema, agg) in .tools/bin.
 tools:
 	./tools/fetch-tools
+
+## Load test against the mock provider (needs `make tools` and the Compose stack). PUBLISH=1 writes
+## the results into docs/benchmarks.md.
+loadtest:
+	VUS=$(or $(VUS),10) DURATION_S=$(or $(DURATION_S),30) PUBLISH=$(PUBLISH) ./loadtest/run.sh
 

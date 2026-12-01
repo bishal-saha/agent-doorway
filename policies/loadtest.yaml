@@ -1,0 +1,15 @@
+# The load test's tenant (`make loadtest`): the mock model only, rate limits off (a load test
+# measures latency, not refusals), and the demo orders server for the MCP scenario.
+version: 1
+models: ["mock"]
+rate_limits:
+  key_per_minute: 0
+  tenant_per_minute: 0
+teams:
+  bench:
+    models: ["mock"]
+    tools: ["orders.lookup"]
+mcp_servers:
+  orders:
+    url: http://kestrel-mcp:8000/orders/mcp
+    timeout_seconds: 5
