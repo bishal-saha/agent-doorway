@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent_doorway.admin import service
+from agent_doorway.audit.log import AuditUnavailable
 from agent_doorway.cli.common import load_settings_or_exit
 from agent_doorway.config import Settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
@@ -54,6 +55,12 @@ def run[T](work: Callable[[AsyncSession], Awaitable[T]]) -> T:
 
     try:
         return asyncio.run(main())
+    except AuditUnavailable:
+        typer.echo(
+            "Error: the audit log can't be written right now, so the change was not made.",
+            err=True,
+        )
+        raise typer.Exit(code=1) from None
     except (service.AdminError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from None

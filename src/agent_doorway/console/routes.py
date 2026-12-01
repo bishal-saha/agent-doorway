@@ -163,11 +163,7 @@ async def blocks(request: Request, admin: Admin, tenant: str) -> HTMLResponse:
 async def audit(request: Request, admin: Admin, tenant: str) -> HTMLResponse:
     async def work(session: AsyncSession) -> list[AuditRow]:
         found: uuid.UUID = await queries.tenant_id(session, tenant)
-        rows: list[AuditRow] = []
-        async for row in queries.tenant_rows(session, found):
-            rows.append(row)
-            del rows[:-50]
-        return list(reversed(rows))
+        return list(reversed(await queries.latest_rows(session, found, 50)))
 
     rows = await read(request, work)
     return page(request, "audit.html", admin, tenant=tenant, rows=rows)

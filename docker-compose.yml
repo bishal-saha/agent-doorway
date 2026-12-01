@@ -78,6 +78,10 @@ services:
     volumes:
       - doorway-keys:/var/lib/doorway/keys:ro
       - doorway-checkpoints:/var/lib/doorway/checkpoints
+      # Policies applied over the admin API (or `doorway policy apply`) must survive the container
+      # being re-created. The volume starts as a copy of the image's demo policies; after that it
+      # is the source of truth (`docker compose down -v` resets it).
+      - doorway-policies:/etc/doorway/policies
     ports:
       - "8080:8080"
     depends_on:
@@ -132,6 +136,7 @@ services:
 
 volumes:
   pgdata:
+  doorway-policies:
   tempo-data:
   prometheus-data:
   doorway-keys:

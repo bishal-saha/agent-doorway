@@ -218,7 +218,9 @@ def test_purge_route_audited(client: TestClient, monkeypatch: pytest.MonkeyPatch
     async def tenant_id(_: Any, slug: str) -> uuid.UUID:
         return uuid.UUID(int=7)
 
-    async def purge_in_session(_: Any, tid: uuid.UUID, task: Any, before: Any, now: Any) -> int:
+    async def purge_in_session(
+        _: Any, tid: uuid.UUID, task: Any, before: Any, now: Any, actor: Any = None
+    ) -> int:
         seen["purge"] = (tid, task, before)
         return 2
 

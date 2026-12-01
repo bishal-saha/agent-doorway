@@ -135,3 +135,17 @@ async def test_overlong_and_nul_values_are_stored(
     stored = await rows(log, acme)
     assert len(stored[0].requested_model) == 200
     assert verify_chain(stored, now=datetime.now(UTC), grace=GRACE).ok
+
+
+async def test_latest_rows_is_the_newest_slice(sessions: async_sessionmaker[AsyncSession]) -> None:
+    from agent_doorway.audit import queries
+
+    acme = await tenant(sessions, "acme")
+    log = SqlAuditLog(sessions)
+    for n in range(6):
+        await log.append(AuditEntry(tenant_id=acme, event="request.refused", task_id=f"t-{n % 2}"))
+    async with sessions() as session:
+        newest = await queries.latest_rows(session, acme, 3)
+        task = await queries.latest_rows(session, acme, 2, "t-0")
+    assert [r.seq for r in newest] == [4, 5, 6]
+    assert [r.seq for r in task] == [3, 5]

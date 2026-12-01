@@ -104,6 +104,15 @@ class Settings(BaseSettings):
     # Console (phase 8): the key that signs session cookies. Unset: a random key per process, so
     # sessions end when the gateway restarts (set it when running more than one replica).
     console_secret: SecretStr | None = None
+
+    @field_validator("console_secret")
+    @classmethod
+    def _strong_console_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        # It signs admin sessions: a short secret could be guessed and sessions forged.
+        if value is not None and len(value.get_secret_value().encode()) < 32:
+            raise ValueError("must be at least 32 bytes (e.g. `openssl rand -hex 32`)")
+        return value
+
     # Add the Secure flag to the session cookie (set it when the console is served over HTTPS).
     console_secure_cookie: bool = False
 
@@ -116,12 +125,13 @@ class Settings(BaseSettings):
         "audit_public_key_file",
         "checkpoint_dir",
         "otel_endpoint",
+        "console_secret",
         mode="before",
     )
     @classmethod
     def _empty_means_unset(cls, value: object) -> object:
         # "ANTHROPIC_API_KEY=" in a .env file means "not set", not "a key that is empty".
-        return None if value == "" else value
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("egress_allowed_hosts", "egress_allowed_cidrs")
     @classmethod

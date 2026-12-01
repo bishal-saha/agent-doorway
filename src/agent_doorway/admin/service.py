@@ -37,6 +37,10 @@ class AlreadyExists(AdminError):
     pass
 
 
+class StorageError(AdminError):
+    """A file the gateway needs could not be read or written (HTTP 503)."""
+
+
 class Conflict(AdminError):
     """The request is fine, but the gateway is not set up for it (HTTP 409)."""
 

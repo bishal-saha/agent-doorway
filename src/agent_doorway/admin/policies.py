@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from agent_doorway.admin.service import AdminError, Conflict, validate_slug
+from agent_doorway.admin.service import AdminError, Conflict, StorageError, validate_slug
 from agent_doorway.audit import queries
 from agent_doorway.audit.log import AuditEntry, AuditUnavailable, append_in_session
 from agent_doorway.policy.model import PolicyError, parse_policy
@@ -39,7 +39,10 @@ def get_policy_text(policy_dir: Path | None, tenant: str) -> str | None:
     if policy_dir is None:
         return None
     path = policy_path(policy_dir, tenant)
-    return path.read_text() if path.is_file() else None
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+    except (OSError, UnicodeDecodeError) as error:
+        raise StorageError(f"could not read the policy file ({type(error).__name__})") from None
 
 
 def validate_policy(text: str, tenant: str) -> list[str]:
@@ -81,11 +84,19 @@ async def apply_policy(
         await append_in_session(session, entry, now)
     except Exception as error:
         raise AuditUnavailable(type(error).__name__) from error
-    handle, temporary = tempfile.mkstemp(dir=policy_dir, prefix=".apply-", suffix=".yaml")
+    # Not "*.yaml": a file a crash leaves behind is never loaded as a policy at startup.
+    handle, temporary = tempfile.mkstemp(dir=policy_dir, prefix=".apply-", suffix=".tmp")
     try:
-        with os.fdopen(handle, "w") as out:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, 0o644)  # mkstemp makes 0600; policy files are readable as before
         os.replace(temporary, path)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise StorageError(f"could not write the policy file ({type(error).__name__})") from None
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temporary)

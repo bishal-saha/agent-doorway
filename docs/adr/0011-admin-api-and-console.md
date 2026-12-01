@@ -28,8 +28,8 @@ deployable.
   - Only the CLI can create, list or revoke them. It has database access, so it bootstraps the
     first one; the API can't mint admin keys.
   - A missing, malformed, unknown, revoked or tenant key on the admin API gets the same 401.
-- **Admin changes are audited, fail closed.** Creating or revoking a tenant key, and applying a
-  policy, append `admin.key_created`, `admin.key_revoked` or `admin.policy_applied` to the
+- **Admin changes are audited, fail closed.** Creating or revoking a tenant key, applying a
+  policy, and purging bodies append `admin.key_created`, `admin.key_revoked` or `admin.policy_applied` to the
   tenant's chain in the same transaction, with the admin key's prefix. If that row can't be
   written, the change rolls back and the client gets a 503, the same rule as for calls (ADR 0009).
 - **Policy apply.** It validates first (a bad policy changes nothing), records the policy's
@@ -39,7 +39,11 @@ deployable.
   - With no policy directory the API answers 409.
   - The file is written inside the transaction. A failed write rolls the audit row back; a commit
     failing after the write is the remaining window.
-  - It assumes one gateway replica, or a policy directory shared by all replicas.
+  - It assumes one gateway replica, or a policy directory shared by all replicas. In Compose the
+    policy directory is a named volume (it starts as a copy of the image's demo policies), so an
+    applied policy survives the container being re-created; `docker compose down -v` resets it.
+  - The temporary file is `.apply-*.tmp`, never `*.yaml`, so one a crash leaves behind is not
+    loaded as a policy at startup. A file that can't be read or written is a 503, not a 500.
 - **The console is server-rendered and read-only.**
   - FastAPI with Jinja2 (autoescape on) and htmx: live usage polls a fragment every 10 s, and
     "Verify the chain" loads a fragment. Pages: tenants, a tenant's teams and keys, usage,
@@ -55,7 +59,11 @@ deployable.
   - The signing secret is `DOORWAY_CONSOLE_SECRET`, or a random one per process (sessions end on
     restart).
   - Every console response carries `Content-Security-Policy: default-src 'self';
-    frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+    frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and
+    `Cache-Control: no-store` (Back after logout shows nothing).
+  - `DOORWAY_CONSOLE_SECRET` must be at least 32 bytes; empty means unset.
+  - Logout deletes the cookie; a copied cookie stays valid until it expires (8 hours) unless the
+    admin key is revoked.
 - **Vendored, pinned assets.** htmx 2.0.11 (0BSD) and Pico CSS 2.1.1 (MIT, the classless build)
   are copied from their npm packages into `console/static` with their licence files. No CDN, no
   build step, and no Gentryx kit in the public repo.

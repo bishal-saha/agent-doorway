@@ -100,12 +100,10 @@ def services(monkeypatch: pytest.MonkeyPatch) -> None:
     async def tenant_id(_: Any, slug: str) -> uuid.UUID:
         return uuid.UUID(int=7)
 
-    async def tenant_rows(_: Any, tid: uuid.UUID, task_id: Any = None) -> Any:
-        for row in [
-            audit_row(1, event="call.start"),
-            audit_row(2, event="call.end", action="allow"),
-        ]:
-            yield row
+    async def latest_rows(
+        _: Any, tid: uuid.UUID, limit: int, task_id: Any = None
+    ) -> list[AuditRow]:
+        return [audit_row(1, event="call.start"), audit_row(2, event="call.end", action="allow")]
 
     async def verify_tenant(_: Any, tenant: str, **kw: Any) -> VerifyResult:
         return VerifyResult(uuid.UUID(int=7), ChainReport(rows=2, head_seq=2), [], 1, 2, True)
@@ -118,7 +116,7 @@ def services(monkeypatch: pytest.MonkeyPatch) -> None:
         (views, "budgets", budgets),
         (views, "recent_blocks", recent_blocks),
         (queries, "tenant_id", tenant_id),
-        (queries, "tenant_rows", tenant_rows),
+        (queries, "latest_rows", latest_rows),
         (verify_module, "verify_tenant", verify_tenant),
     ]:
         monkeypatch.setattr(module, name, fn)

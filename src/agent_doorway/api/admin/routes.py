@@ -61,6 +61,8 @@ async def in_transaction[T](request: Request, work: Callable[[AsyncSession], Awa
             return await work(session)
     except service.NotFound as error:
         raise GatewayError(404, "not_found", str(error)) from None
+    except service.StorageError as error:
+        raise GatewayError(503, "audit_unavailable", str(error)) from None
     except (service.AlreadyExists, service.Conflict) as error:
         raise GatewayError(409, "conflict", str(error)) from None
     except service.AdminError as error:
@@ -143,6 +145,8 @@ def _policy_dir(request: Request) -> Path | None:
 async def get_policy(request: Request, admin: Admin, tenant: str) -> PolicyOut:
     try:
         text = policies.get_policy_text(_policy_dir(request), tenant)
+    except service.StorageError as error:
+        raise GatewayError(503, "audit_unavailable", str(error)) from None
     except service.AdminError as error:
         raise GatewayError(400, "invalid_request", str(error)) from None
     return PolicyOut(tenant=tenant, yaml=text)
@@ -262,11 +266,7 @@ async def audit_rows(
 ) -> list[AuditRowOut]:
     async def work(session: AsyncSession) -> list[AuditRow]:
         found = await queries.tenant_id(session, tenant)
-        rows: list[AuditRow] = []
-        async for row in queries.tenant_rows(session, found, task_id):
-            rows.append(row)
-            del rows[:-last]
-        return rows
+        return await queries.latest_rows(session, found, last, task_id)
 
     return [audit_out(r) for r in await in_transaction(request, work)]
 
@@ -305,6 +305,8 @@ async def purge(request: Request, admin: Admin, tenant: str, body: PurgeIn) -> P
     async def work(session: AsyncSession) -> int:
         found = await queries.tenant_id(session, tenant)
         now = datetime.now(UTC)
-        return await bodies.purge_in_session(session, found, body.task_id, body.before, now)
+        return await bodies.purge_in_session(
+            session, found, body.task_id, body.before, now, actor=admin
+        )
 
     return PurgeOut(purged=await in_transaction(request, work))
