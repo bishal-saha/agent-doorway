@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-agent demo-test
+.PHONY: check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -33,6 +33,9 @@ demo-3:
 	./demo/scenario-3-tools.sh
 
 ## A small Kestrel agent: chat model (mock) + MCP tools, all through the gateway.
+demo-admin:
+	./demo/admin-tour.sh
+
 demo-agent:
 	./demo/kestrel-agent.sh
 

@@ -54,3 +54,14 @@ def test_images_are_pinned() -> None:
     for name in ("prometheus", "tempo", "grafana"):
         first = (REPO / f"deploy/{name}/Dockerfile").read_text().splitlines()[0]
         assert re.fullmatch(r"FROM [a-z/]+:v?\d+\.\d+\.\d+", first), first
+
+
+def test_admin_tour_script_syntax() -> None:
+    import shutil
+    import subprocess
+
+    script = REPO / "demo" / "admin-tour.sh"
+    assert script.stat().st_mode & 0o111  # executable
+    bash = shutil.which("bash")
+    assert bash is not None
+    subprocess.run([bash, "-n", str(script)], check=True)  # noqa: S603 - our own script, parse only

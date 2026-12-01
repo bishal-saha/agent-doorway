@@ -202,6 +202,23 @@ make demo-4       # scenario 4: a failing target, fallbacks, then its breaker op
 # Grafana (read-only, local): http://localhost:3000 -> dashboards "Ops" and "Spend & Safety"
 ```
 
+## Admin API and console
+
+Everything an operator does is one service layer, used by three clients: the `doorway` CLI, a JSON
+**admin API** at `/admin/api/v1` (in the OpenAPI spec at `/docs`), and a read-only **console** at
+`/console` (server-rendered, htmx, Pico CSS). Both are protected by **admin keys**, a separate
+scope from tenant keys, made with `doorway admin-keys create <name>`. Creating or revoking a key
+and applying a policy are written to the tenant's audit log. See
+[ADR 0011](docs/adr/0011-admin-api-and-console.md).
+
+```bash
+make demo-admin   # an admin key, then the admin API: tenants, keys, budgets, blocks, a policy check,
+                  # an audit verify; a tenant key refused; the console's address and login
+```
+
+Console pages: tenants; a tenant's teams and keys; usage this month (live); budgets; recent
+blocks; the audit log with a "Verify the chain" button.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
@@ -228,7 +245,7 @@ Design decisions are recorded in [`docs/adr/`](docs/adr/) (0003 explains the can
 6. **Metering and audit:** usage records, cited prices, budgets, cost per task (6a); hash-chained
    audit log, signed checkpoints, body capture levels with retention and purge (6b)
 7. **Observability:** OpenTelemetry traces (gateway -> provider -> tool), Prometheus metrics, Ops and Spend & Safety dashboards
-8. **Admin API and console:** JSON admin API plus a server-rendered HTMX console
+8. **Admin API and console:** JSON admin API (OpenAPI, admin keys) plus a read-only HTMX console
 9. **Demo and proof:** Kestrel Outfitters demo agent, scenario scripts, load test, Helm chart
 10. **Write-up**
 
