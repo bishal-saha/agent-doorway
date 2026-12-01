@@ -1,0 +1,16 @@
+# Single-binary Tempo for the local demo: OTLP/HTTP in on 4318, query API on 3200, local disk.
+server:
+  http_listen_port: 3200
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: 0.0.0.0:4318
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/traces
+    wal:
+      path: /var/tempo/wal

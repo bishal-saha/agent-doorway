@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: agent-doorway
+    folder: Agent Doorway
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

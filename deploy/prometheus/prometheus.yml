@@ -1,0 +1,7 @@
+# Scrapes the gateway's metrics listener (DOORWAY_METRICS_PORT, not the API port).
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: agent-doorway
+    static_configs:
+      - targets: ["gateway:9464"]

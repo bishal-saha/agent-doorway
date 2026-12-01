@@ -24,6 +24,7 @@ import httpx2
 import openai
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from trace_context import Ticket
 
 GATEWAY = os.environ.get("GATEWAY_URL", "http://localhost:8080")
 SUPPORT_KEY = os.environ["DOORWAY_SUPPORT_KEY"]
@@ -32,8 +33,9 @@ ORDER = os.environ["KESTREL_ORDER"]
 
 
 @asynccontextmanager
-async def mcp(server: str, key: str) -> AsyncIterator[Client]:
-    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {key}"})
+async def mcp(server: str, key: str, ticket: Ticket | None = None) -> AsyncIterator[Client]:
+    trace = ticket.headers() if ticket is not None else {}
+    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {key}", **trace})
     async with (
         http,
         Client(streamable_http_client(f"{GATEWAY}/v1/mcp/{server}", http_client=http)) as c,
@@ -50,11 +52,13 @@ def short(value: str, limit: int = 80) -> str:
     return " ".join(value.split())[:limit]
 
 
-async def function_tools(key: str, servers: list[str]) -> list[dict[str, Any]]:
+async def function_tools(
+    key: str, servers: list[str], ticket: Ticket | None = None
+) -> list[dict[str, Any]]:
     """MCP tools as model functions: server "orders", tool "lookup" -> "orders__lookup"."""
     tools = []
     for server in servers:
-        async with mcp(server, key) as client:
+        async with mcp(server, key, ticket) as client:
             for tool in (await client.list_tools()).tools:
                 tools.append(
                     {
@@ -69,17 +73,20 @@ async def function_tools(key: str, servers: list[str]) -> list[dict[str, Any]]:
     return tools
 
 
-async def run_tool_call(key: str, call: Any) -> str:
+async def run_tool_call(key: str, call: Any, ticket: Ticket | None = None) -> str:
     server, tool = call.function.name.split("__", 1)
-    async with mcp(server, key) as client:
+    async with mcp(server, key, ticket) as client:
         result = await client.call_tool(tool, json.loads(call.function.arguments))
     return text(result)
 
 
 async def support_turn() -> None:
     print("== 1. a support agent turn (model and tools both through the gateway)")
-    model = openai.AsyncOpenAI(base_url=f"{GATEWAY}/v1", api_key=SUPPORT_KEY)
-    tools = await function_tools(SUPPORT_KEY, ["orders", "refunds"])
+    ticket = Ticket()  # every call below carries this trace, so Tempo shows one trace
+    model = openai.AsyncOpenAI(
+        base_url=f"{GATEWAY}/v1", api_key=SUPPORT_KEY, default_headers=ticket.headers()
+    )
+    tools = await function_tools(SUPPORT_KEY, ["orders", "refunds"], ticket)
     print("   tools offered to the model:", ", ".join(t["function"]["name"] for t in tools))
     # The mock model calls a tool when the message contains "/tool <name> <json>".
     ask = f'Where is my order {ORDER}? /tool orders__lookup {{"order_id": "{ORDER}"}}'
@@ -87,7 +94,7 @@ async def support_turn() -> None:
     first = await model.chat.completions.create(model="mock", messages=messages, tools=tools)
     call = first.choices[0].message.tool_calls[0]  # type: ignore[index]
     print(f"   model asks for {call.function.name}({call.function.arguments})")  # type: ignore[union-attr]
-    result = await run_tool_call(SUPPORT_KEY, call)
+    result = await run_tool_call(SUPPORT_KEY, call, ticket)
     print(f"   tool result via the gateway: {short(result)}")
     messages += [
         first.choices[0].message.model_dump(exclude_none=True),
@@ -95,6 +102,8 @@ async def support_turn() -> None:
     ]
     final = await model.chat.completions.create(model="mock", messages=messages, tools=tools)
     print(f"   model answers: {short(final.choices[0].message.content or '')}")
+    print(f"   trace {ticket.trace_id}: the whole turn, gateway -> provider -> tool")
+    print("   Grafana: Explore -> Tempo -> search this trace id (http://localhost:3000/explore)")
 
 
 async def support_cannot_refund() -> None:

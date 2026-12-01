@@ -69,6 +69,10 @@ services:
       DOORWAY_AUDIT_SIGNING_KEY_FILE: /var/lib/doorway/keys/audit.pem
       DOORWAY_CHECKPOINT_DIR: /var/lib/doorway/checkpoints
       DOORWAY_CHECKPOINT_INTERVAL_SECONDS: "30"
+      # Observability (ADR 0010): traces to Tempo over OTLP/HTTP; metrics on their own port,
+      # scraped by Prometheus on the Compose network and not published on the host.
+      DOORWAY_OTEL_ENDPOINT: http://tempo:4318
+      DOORWAY_METRICS_PORT: "9464"
     volumes:
       - doorway-keys:/var/lib/doorway/keys:ro
       - doorway-checkpoints:/var/lib/doorway/checkpoints
@@ -81,6 +85,8 @@ services:
         condition: service_healthy
       kestrel-mcp:
         condition: service_healthy
+      tempo:
+        condition: service_started
 
   # Demo upstream MCP servers (Kestrel Outfitters orders and refunds), reached only through the
   # gateway at /v1/mcp/orders and /v1/mcp/refunds. Not published on a host port.
@@ -92,7 +98,37 @@ services:
       timeout: 3s
       retries: 10
 
+  # Observability (phase 7). Configs are baked into small images (see deploy/), not bind-mounted.
+  tempo:
+    build: ./deploy/tempo
+    volumes:
+      - tempo-data:/var/tempo
+
+  prometheus:
+    build: ./deploy/prometheus
+    volumes:
+      - prometheus-data:/prometheus
+    depends_on:
+      - gateway
+
+  # Local demo only: anonymous read-only access, no login form, bound to this machine.
+  grafana:
+    build: ./deploy/grafana
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+      - tempo
+
 volumes:
   pgdata:
+  tempo-data:
+  prometheus-data:
   doorway-keys:
   doorway-checkpoints:
