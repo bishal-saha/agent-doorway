@@ -389,5 +389,6 @@ async def chat_completions(
     policy_headers = {**policy_headers, **metering_headers(usage, task)}
     body_out = completion_body(completion_id, created, response)
     out = JSONResponse(body_out, headers={**served_headers(served), **policy_headers})
-    await audit_end(request, principal, call, out.status_code, sha256_hex(bytes(out.body)))
+    sent = bytes(out.body)
+    await audit_end(request, principal, call, out.status_code, sha256_hex(sent), sent)
     return out

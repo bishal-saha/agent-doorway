@@ -137,6 +137,24 @@ def from_db(event: AuditEvent) -> AuditRow:
     return AuditRow(**values)
 
 
+async def append_in_session(session: AsyncSession, entry: AuditEntry, now: datetime) -> AuditRow:
+    """Append inside the caller's transaction (so a purge and its audit row commit together)."""
+    await session.execute(
+        insert(AuditHead)
+        .values(tenant_id=entry.tenant_id, seq=0, row_hash=GENESIS)
+        .on_conflict_do_nothing(index_elements=["tenant_id"])
+    )
+    locked = select(AuditHead).where(AuditHead.tenant_id == entry.tenant_id)
+    head = (await session.execute(locked.with_for_update())).scalar_one()
+    row = next_row(entry, head.seq + 1, head.row_hash, now)
+    values = _values(row)
+    values["rules"] = list(row.rules)
+    session.add(AuditEvent(**values))
+    head.seq, head.row_hash = row.seq, row.row_hash
+    await session.flush()
+    return row
+
+
 class SqlAuditLog:
     def __init__(
         self, sessions: async_sessionmaker[AsyncSession], clock: Callable[[], datetime] = _now
@@ -146,19 +164,7 @@ class SqlAuditLog:
 
     async def append(self, entry: AuditEntry) -> AuditRow:
         async with self._sessions.begin() as session:
-            await session.execute(
-                insert(AuditHead)
-                .values(tenant_id=entry.tenant_id, seq=0, row_hash=GENESIS)
-                .on_conflict_do_nothing(index_elements=["tenant_id"])
-            )
-            locked = select(AuditHead).where(AuditHead.tenant_id == entry.tenant_id)
-            head = (await session.execute(locked.with_for_update())).scalar_one()
-            row = next_row(entry, head.seq + 1, head.row_hash, self._clock())
-            values = _values(row)
-            values["rules"] = list(row.rules)
-            session.add(AuditEvent(**values))
-            head.seq, head.row_hash = row.seq, row.row_hash
-        return row
+            return await append_in_session(session, entry, self._clock())
 
     async def rows(self, tenant_id: uuid.UUID) -> AsyncIterator[AuditRow]:
         async with self._sessions() as session:

@@ -23,11 +23,13 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import anyio
 from fastapi import Request
 
 from agent_doorway.api.errors import GatewayError
+from agent_doorway.audit.bodies import Part, captured, save_quietly
 from agent_doorway.audit.log import (
     AUDIT_DOWN,
     AuditEntry,
@@ -37,6 +39,8 @@ from agent_doorway.audit.log import (
 )
 from agent_doorway.auth.principal import Principal
 from agent_doorway.metering.usage import UsageEvent
+from agent_doorway.policy.model import BodyCapture
+from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.dispatch import Served
 
@@ -59,6 +63,9 @@ class CallAudit:
     usage: UsageEvent | None = None
     served: Served | None = None
     ended: bool = False
+    # Only when the tenant captures bodies (ADR 0009): otherwise nothing beyond the hash is held.
+    capture: BodyCapture | None = None
+    request_body: bytes | None = None
 
 
 def sha256_hex(data: bytes) -> str:
@@ -114,13 +121,19 @@ async def audit_start(
     policy_headers: dict[str, str],
 ) -> CallAudit:
     rules = rules_in(policy_headers)
+    raw = await request.body()
+    policies: PolicyStore = request.app.state.policies
+    capture = policies.get(principal.tenant_slug).bodies
+    keep = capture.capture != "off"
     call = CallAudit(
         call_id=uuid.uuid4(),
-        prompt_sha256=sha256_hex(await request.body()),
+        prompt_sha256=sha256_hex(raw),
         requested_model=requested_model,
         task=task,
         rules=rules,
         action="flag" if rules else "allow",
+        capture=capture if keep else None,
+        request_body=raw if keep else None,
     )
     entry = AuditEntry(
         tenant_id=principal.tenant_id,
@@ -161,6 +174,8 @@ async def audit_end(
     call: CallAudit,
     status_code: int,
     response_sha256: str | None,
+    response_body: bytes | None = None,
+    sse: bool = False,
 ) -> None:
     if call.ended:
         return
@@ -189,6 +204,20 @@ async def audit_end(
         response_sha256=response_sha256,
     )
     await _write(request.app.state.audit, entry)
+    if call.capture is not None and call.request_body is not None:
+        parts: list[tuple[Part, bytes, str]] = [("request", call.request_body, call.prompt_sha256)]
+        if response_body is not None and response_sha256 is not None:
+            parts.append(("response", response_body, response_sha256))
+        bodies = captured(
+            call.capture,
+            principal.tenant_id,
+            call.call_id,
+            call.task,
+            parts,
+            sse,
+            datetime.now(UTC),
+        )
+        await save_quietly(request.app.state.bodies, bodies)
 
 
 async def audit_error(request: Request, error: GatewayError, body: bytes) -> None:
@@ -202,7 +231,7 @@ async def audit_error(request: Request, error: GatewayError, body: bytes) -> Non
         if rules:
             call.action = "block"
             call.rules.extend(rule for rule in rules if rule not in call.rules)
-        await audit_end(request, principal, call, error.status, sha256_hex(body))
+        await audit_end(request, principal, call, error.status, sha256_hex(body), body)
         return
     entry = AuditEntry(
         tenant_id=principal.tenant_id,
@@ -235,9 +264,13 @@ async def hashed_body(
     """A streaming response body, hashed as it is sent; the call's end row is written when it
     ends, however it ends (finished, failed, or closed because the client went away)."""
     digest = hashlib.sha256()
+    kept: list[bytes] | None = [] if call.capture is not None else None
     try:
         async for chunk in chunks:
-            digest.update(chunk.encode() if isinstance(chunk, str) else chunk)
+            data = chunk.encode() if isinstance(chunk, str) else chunk
+            digest.update(data)
+            if kept is not None:
+                kept.append(data)
             yield chunk
     finally:
         try:
@@ -247,4 +280,5 @@ async def hashed_body(
                 with anyio.CancelScope(shield=True), anyio.move_on_after(CLOSE_SECONDS):
                     await closer()
         finally:
-            await audit_end(request, principal, call, 200, digest.hexdigest())
+            sent = b"".join(kept) if kept is not None else None
+            await audit_end(request, principal, call, 200, digest.hexdigest(), sent, sse=True)

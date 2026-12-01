@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     audit_public_key_file: Path | None = None
     checkpoint_dir: Path | None = None
     checkpoint_interval_seconds: float = Field(default=300.0, gt=0, le=86400)
+    # How often captured bodies past their tenant's retention are deleted, in seconds.
+    body_purge_interval_seconds: float = Field(default=3600.0, gt=0, le=86400)
 
     @field_validator(
         "anthropic_api_key",

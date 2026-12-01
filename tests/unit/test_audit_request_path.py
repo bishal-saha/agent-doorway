@@ -326,3 +326,32 @@ async def test_mcp_start_fails_tool_error() -> None:
         result = await client.call_tool("lookup", {"order_id": "KO-1"})
     assert result.is_error
     assert result.content[0].text == AUDIT_DOWN  # type: ignore[union-attr]
+
+
+@pytest.mark.anyio
+async def test_mcp_full_capture_keeps_call_and_result() -> None:
+    from agent_doorway.audit.bodies import MemoryBodyStore
+
+    log = MemoryAuditLog()
+    store = MemoryBodyStore(log)
+    policy = parse_policy(
+        'teams:\n  support:\n    tools: ["orders.lookup"]\n'
+        f"mcp_servers:\n  orders:\n    url: {UPSTREAM_URL}\n"
+        "bodies:\n  capture: full\n",
+        "acme.yaml",
+    )
+    token = current_proxy.set(
+        ProxyContext(PRINCIPAL, policy, "orders", policy.mcp_servers["orders"])
+    )
+    try:
+        async with serving(Counters()) as http:
+            server = build_server(factory_for(http), audit=log, bodies=store)
+            async with Client(server) as client:
+                await client.call_tool("lookup", {"order_id": "KO-1"})
+    finally:
+        current_proxy.reset(token)
+    end = chain(log, PRINCIPAL.tenant_id)[-1]
+    request, response = sorted(store.bodies, key=lambda b: b.part)
+    assert sha(request.content.encode()) == request.sha256 == end.prompt_sha256
+    assert sha(response.content.encode()) == response.sha256 == end.response_sha256
+    assert "KO-1" in request.content

@@ -21,9 +21,17 @@ async def test_upgrade_creates_tables(database_url: str) -> None:
             version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
     finally:
         await engine.dispose()
-    expected = {"tenants", "teams", "api_keys", "usage_records", "audit_events", "audit_heads"}
+    expected = {
+        "tenants",
+        "teams",
+        "api_keys",
+        "usage_records",
+        "audit_events",
+        "audit_heads",
+        "captured_bodies",
+    }
     assert expected <= tables
-    assert version == "0003"
+    assert version == "0004"
 
 
 async def test_upgrade_is_idempotent(database_url: str) -> None:
@@ -66,7 +74,7 @@ async def test_audit_migration_down_and_up(database_url: str) -> None:
             await conn.run_sync(_downgrade_sync, "0002")
         async with engine.connect() as conn:
             tables = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
-        assert "audit_events" not in tables and "audit_heads" not in tables
+        assert not {"audit_events", "audit_heads", "captured_bodies"} & tables
     finally:
         await engine.dispose()
     await upgrade(database_url)  # and back up again, triggers included

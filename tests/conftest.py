@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent_doorway.api.app import create_app
+from agent_doorway.audit.bodies import MemoryBodyStore
 from agent_doorway.audit.log import MemoryAuditLog
 from agent_doorway.auth.principal import Principal
 from agent_doorway.config import Settings
@@ -99,6 +100,7 @@ def make_client(
         usage_recorder: Any = None,
         spend: Any = None,
         audit: Any = None,
+        bodies: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -108,6 +110,7 @@ def make_client(
             policy_store = PolicyStore(directory)
         # redis_reliability=True: use the production defaults (breaker and limiter in Redis).
         memory = not redis_reliability
+        audit = audit or MemoryAuditLog()
         app = create_app(
             settings.model_copy(update=overrides),
             probes=[],  # unit tests never touch real Postgres/Redis
@@ -119,7 +122,8 @@ def make_client(
             upstreams=upstreams,
             usage_recorder=usage_recorder or MemoryUsageRecorder(),
             spend=spend or MemorySpendTracker(),
-            audit=audit or MemoryAuditLog(),
+            audit=audit,
+            bodies=bodies or MemoryBodyStore(audit),
         )
         return TestClient(app)
 

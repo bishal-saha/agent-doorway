@@ -327,5 +327,6 @@ async def messages(
     out = JSONResponse(
         message_body(message_id, response), headers={**served_headers(served), **policy_headers}
     )
-    await audit_end(request, principal, call, out.status_code, sha256_hex(bytes(out.body)))
+    sent = bytes(out.body)
+    await audit_end(request, principal, call, out.status_code, sha256_hex(sent), sent)
     return out

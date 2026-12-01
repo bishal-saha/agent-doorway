@@ -16,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
@@ -144,3 +145,27 @@ class AuditHead(Base):
     )
     seq: Mapped[int] = mapped_column(BigInteger)
     row_hash: Mapped[str] = mapped_column(String(64))
+
+
+class CapturedBodyRow(Base):
+    """Prompt or response text kept for a tenant whose policy captures bodies (ADR 0009).
+
+    Deletable on purpose (retention, erasure): the audit chain keeps only the hash.
+    """
+
+    __tablename__ = "captured_bodies"
+    __table_args__ = (
+        Index("ix_captured_bodies_tenant_task", "tenant_id", "task_id"),
+        Index("ix_captured_bodies_expires", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    call_id: Mapped[uuid.UUID] = mapped_column()
+    task_id: Mapped[str | None] = mapped_column(String(128))
+    part: Mapped[str] = mapped_column(String(8))
+    level: Mapped[str] = mapped_column(String(8))
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

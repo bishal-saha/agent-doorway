@@ -1,7 +1,7 @@
 """The policy schema: one YAML file per tenant, validated before it is ever used.
 
 Every model forbids unknown keys, so a typo (``guardrail:`` for ``guardrails:``) is an error at load
-time instead of a rule that silently does nothing. Body capture joins the schema in phase 6b.
+time instead of a rule that silently does nothing.
 """
 
 import re
@@ -17,6 +17,7 @@ from agent_doorway.egress.policy import EgressPolicy, check_address
 
 PiiKind = Literal["card", "iban", "email", "phone"]
 GuardrailLevel = Literal["off", "standard", "strict"]
+CaptureLevel = Literal["off", "redacted", "full"]
 
 
 class _Strict(BaseModel):
@@ -70,6 +71,21 @@ class Budget(_Strict):
         return value
 
 
+class BodyCapture(_Strict):
+    """Whether the gateway keeps prompt and response text (ADR 0009). ``off``: hashes only, in the
+    audit log. ``redacted``: kept after PII redaction. ``full``: kept as sent, byte for byte (for
+    dev/test tenants and short investigations). Kept ``retention_days``, then purged."""
+
+    capture: CaptureLevel = "off"
+    retention_days: int = Field(default=30, ge=1, le=3650)
+
+    @field_validator("capture", mode="before")
+    @classmethod
+    def _bare_off(cls, value: object) -> object:
+        # YAML 1.1 reads a bare `off` (or `Off`) as False; the author meant the level "off".
+        return "off" if value is False else value
+
+
 class TeamPolicy(_Strict):
     # None: the team inherits the tenant's models. Tools are deny-by-default (enforced in phase 5).
     models: tuple[str, ...] | None = None
@@ -116,6 +132,7 @@ class Policy(_Strict):
     rate_limits: RateLimits = RateLimits()
     teams: dict[str, TeamPolicy] = Field(default_factory=dict)
     mcp_servers: dict[str, McpServer] = Field(default_factory=dict)
+    bodies: BodyCapture = BodyCapture()
 
     @field_validator("mcp_servers")
     @classmethod

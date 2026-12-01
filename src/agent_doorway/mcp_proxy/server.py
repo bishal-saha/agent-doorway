@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import Any
 
 import anyio
@@ -34,6 +35,7 @@ from mcp_types import (
     TextContent,
 )
 
+from agent_doorway.audit.bodies import BodyStore, Part, captured, save_quietly
 from agent_doorway.audit.log import (
     AUDIT_DOWN,
     AuditEntry,
@@ -108,9 +110,12 @@ async def _settle(action: Awaitable[None]) -> None:
         await action
 
 
+def _canonical(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
 def _canonical_sha(value: Any) -> str:
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(raw.encode()).hexdigest()
+    return hashlib.sha256(_canonical(value)).hexdigest()
 
 
 def _entry(proxy: ProxyContext, event: str, tool: str, **fields: Any) -> AuditEntry:
@@ -139,9 +144,11 @@ def build_server(
     upstreams: UpstreamFactory,
     store: IdempotencyStore | None = None,
     audit: AuditLog | None = None,
+    bodies: BodyStore | None = None,
 ) -> Server:
     """``store`` deduplicates write calls that carry an idempotency key; None turns that off.
-    ``audit`` records every call (None: no audit rows, for tests of other behaviour)."""
+    ``audit`` records every call (None: no audit rows, for tests of other behaviour); ``bodies``
+    keeps the call and result text when the tenant's policy captures bodies."""
 
     async def list_tools(
         ctx: ServerRequestContext, params: PaginatedRequestParams | None
@@ -215,6 +222,15 @@ def build_server(
                 response_sha256=_canonical_sha(content) if content is not None else None,
             )
             await _audit_quietly(audit, end)
+            if bodies is not None and proxy.policy.bodies.capture != "off":
+                sent = _canonical({"name": name, "arguments": arguments})
+                parts: list[tuple[Part, bytes, str]] = [("request", sent, prompt)]
+                if content is not None and end.response_sha256 is not None:
+                    parts.append(("response", _canonical(content), end.response_sha256))
+                kept = captured(
+                    proxy.policy.bodies, p.tenant_id, call_id, None, parts, False, datetime.now(UTC)
+                )
+                await save_quietly(bodies, kept)
 
     async def forward(
         proxy: ProxyContext,
