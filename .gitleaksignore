@@ -1,0 +1,3 @@
+# Redis key names with a key's UUID (doorway:rl:key:<uuid>) in captured guide output: an id, not a secret.
+a59f6d2c494b26a96bc7278a79ede6b87cab2a69:devlogs/build-guide/_src/phase-3-reliability.md:generic-api-key:1443
+a59f6d2c494b26a96bc7278a79ede6b87cab2a69:devlogs/build-guide/phase-3-reliability.md:generic-api-key:4007
