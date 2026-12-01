@@ -92,6 +92,7 @@ def make_client(
         redis_reliability: bool = False,
         policies: dict[str, str] | None = None,
         policy_store: PolicyStore | None = None,
+        upstreams: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -109,6 +110,7 @@ def make_client(
             breaker=breaker or (MemoryBreaker(BreakerConfig()) if memory else None),
             limiter=MemoryLimiter() if memory else None,
             policy_store=policy_store,
+            upstreams=upstreams,
         )
         return TestClient(app)
 

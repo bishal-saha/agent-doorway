@@ -1,11 +1,13 @@
 """Application factory. Everything the app needs is passed in, so tests can swap any part."""
 
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 import httpx2
 from fastapi import FastAPI
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
 from redis.asyncio import Redis
+from starlette.routing import Route
 
 from agent_doorway import __version__
 from agent_doorway.admin.service import SqlAuthenticator
@@ -14,7 +16,13 @@ from agent_doorway.api.errors import install_error_handlers
 from agent_doorway.auth.principal import Authenticator
 from agent_doorway.config import Settings, get_settings
 from agent_doorway.db.engine import make_engine, make_sessionmaker
+from agent_doorway.egress.policy import EgressPolicy
+from agent_doorway.egress.transport import guarded_client
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
+from agent_doorway.mcp_proxy.endpoint import McpEndpoint
+from agent_doorway.mcp_proxy.server import UpstreamFactory, build_server
+from agent_doorway.mcp_proxy.upstream import Upstream, open_upstream
+from agent_doorway.policy.model import McpServer
 from agent_doorway.policy.store import PolicyStore
 from agent_doorway.providers.router import ProviderRouter, build_router
 from agent_doorway.reliability.breaker import Breaker, RedisBreaker
@@ -33,6 +41,7 @@ def create_app(
     breaker: Breaker | None = None,
     limiter: RateLimiter | None = None,
     policy_store: PolicyStore | None = None,
+    upstreams: UpstreamFactory | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if policy_store is None:
@@ -66,9 +75,25 @@ def create_app(
         if limiter is None:
             limiter = FailOpenLimiter(RedisLimiter(redis))
 
+    mcp_http = None
+    if upstreams is None:
+        # Upstream MCP servers are reached only through the egress-guarded client (ADR 0007).
+        # Each server's own timeout bounds a call; this one is just a ceiling.
+        mcp_http = guarded_client(EgressPolicy.from_settings(settings), timeout=60.0)
+        guarded = mcp_http
+
+        def upstreams(server: McpServer) -> AbstractAsyncContextManager[Upstream]:
+            return open_upstream(server, guarded)
+
+    # Stateless, plain-JSON MCP: no sessions to keep, each request stands alone.
+    mcp_manager = StreamableHTTPSessionManager(
+        build_server(upstreams), stateless=True, json_response=True, security_settings=None
+    )
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
+        async with mcp_manager.run():
+            yield
         for probe in owned_probes:
             await probe.close()
         if engine is not None:
@@ -77,6 +102,8 @@ def create_app(
             await http_client.aclose()
         if redis is not None:
             await redis.aclose()
+        if mcp_http is not None:
+            await mcp_http.aclose()
 
     app = FastAPI(title="Agent Doorway", version=__version__, lifespan=lifespan)
     app.state.settings = settings
@@ -90,4 +117,8 @@ def create_app(
     app.include_router(health.router)
     app.include_router(openai_compat.router)
     app.include_router(anthropic_compat.router)
+    mcp_endpoint = McpEndpoint(StreamableHTTPASGIApp(mcp_manager))
+    app.router.routes.append(
+        Route("/v1/mcp/{server}", mcp_endpoint, methods=["GET", "POST", "DELETE"])
+    )
     return app
