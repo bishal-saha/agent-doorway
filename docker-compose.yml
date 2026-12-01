@@ -74,6 +74,7 @@ services:
       # scraped by Prometheus on the Compose network and not published on the host.
       DOORWAY_OTEL_ENDPOINT: http://tempo:4318
       DOORWAY_METRICS_PORT: "9464"
+      DOORWAY_METRICS_HOST: 0.0.0.0  # inside the container, for Prometheus; not published
     volumes:
       - doorway-keys:/var/lib/doorway/keys:ro
       - doorway-checkpoints:/var/lib/doorway/checkpoints
@@ -119,6 +120,8 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      # Viewers may open Explore (to follow a trace) but can't save anything.
+      GF_USERS_VIEWERS_CAN_EDIT: "true"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     ports:

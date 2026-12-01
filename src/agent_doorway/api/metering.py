@@ -11,6 +11,7 @@ stream that reached ``StreamEnd`` is "complete" with its token counts; anything 
 disconnect can't skip it, and bounded to 2 seconds, so a slow database can't hold the request.
 """
 
+import logging
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import replace
@@ -33,6 +34,7 @@ from agent_doorway.providers.router import ProviderRouter
 from agent_doorway.reliability.dispatch import Served
 from agent_doorway.telemetry.metrics import Metrics
 
+log = logging.getLogger(__name__)
 TASK_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 SETTLE_SECONDS = 2.0
 
@@ -81,6 +83,13 @@ def usage_event(
 
 def count_usage(request: Request, principal: Principal, event: UsageEvent) -> None:
     """Tokens and cost of one call, by served model (bounded: unknown names are "other")."""
+    try:
+        _count_usage(request, principal, event)
+    except Exception as error:  # telemetry must never fail a call (ADR 0010)
+        log.warning("usage not counted in metrics (%s)", type(error).__name__)
+
+
+def _count_usage(request: Request, principal: Principal, event: UsageEvent) -> None:
     metrics: Metrics = request.app.state.metrics
     dispatcher = request.app.state.dispatcher
     base = {

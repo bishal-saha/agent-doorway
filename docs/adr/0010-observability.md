@@ -38,15 +38,17 @@ as a label lets one client create unlimited time series.
   The conventions are still in development, so these names may change. Gateway-specific
   attributes use the `doorway.` prefix.
 - **No text in telemetry.** Spans and labels carry names, ids, counts and outcomes only: tenant and
-  team slugs, the task id (spans only), provider, served model, rule ids, the MCP server and tool
-  name (spans only), status, attempt numbers, tokens and cost. Never a prompt, a response, tool
+  team slugs, provider, served model, rule ids, the MCP server and tool name (spans only), status,
+  attempt numbers, tokens and cost. Exceptions are never recorded on spans (no exception events,
+  no status descriptions): an upstream's error message can echo the request; the span says only
+  the error's type. Never a prompt, a response, tool
   arguments or results, or a key. A client-chosen *name* (the model asked for, a tool name) can
   appear as that name in a span, nowhere else.
 - **Bounded labels.** Metric labels come only from bounded sets:
   - tenant and team slugs;
   - models from the price table and the configured fallback chains;
   - configured aliases, rule ids, the server names in the tenant's policy;
-  - route templates and status classes.
+  - route templates, standard HTTP methods (anything else is `other`) and status classes.
 
   Anything else is `other`. Tool names and task ids are never labels, which is why cost per task
   is a CLI query (`doorway usage task`), not a panel.
@@ -71,8 +73,13 @@ as a label lets one client create unlimited time series.
 
   A test keeps the dashboards and this list in step: no panel uses a metric that doesn't exist,
   and no metric is left off every panel.
-- **`/metrics` on its own port** (`DOORWAY_METRICS_PORT`, 9464; 0 turns it off), not on the API
-  port, because its labels name tenants and teams. In Compose only Prometheus can reach it.
+- **`/metrics` on its own port** (`DOORWAY_METRICS_PORT`, 9464; 0 turns it off), bound to
+  loopback by default (`DOORWAY_METRICS_HOST`), not on the API port, because its labels name
+  tenants and teams. In Compose it binds inside the container and only Prometheus can reach it.
+  A port that can't be opened is a warning: metrics never stop the gateway from starting.
+- **Failure series exist from the start.** `doorway_audit_write_failures_total` is created at 0
+  for each kind, so `increase()` sees the first failure (a series that first appears at 1 hides
+  it).
 - **Two provisioned dashboards:**
   - **Ops**: traffic, 5xx ratio, latency, provider attempts and latency, breaker state,
     fallbacks, audit and usage write failures, recent traces.
@@ -81,8 +88,9 @@ as a label lets one client create unlimited time series.
 
   Each scenario script ends by naming the panel that shows its effect, or saying that none does
   (the audit log and captured bodies are never dashboards).
-- **Telemetry never fails a call.** Exporter errors stay in the exporter, and the metrics listener
-  runs on its own thread.
+- **Telemetry never fails a call.** Exporter errors stay in the exporter, the metrics listener
+  runs on its own thread, and counting a call's usage is guarded (an odd usage value from an
+  upstream is a warning, not a 500).
 
 ## Consequences
 

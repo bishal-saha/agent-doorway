@@ -190,7 +190,10 @@ def build_server(
         span.set_attribute("gen_ai.tool.name", params.name)
         span.set_attribute("doorway.mcp.server", proxy.server_name)
         try:
-            with trace.use_span(span, end_on_exit=False):
+            # No exception events or descriptions on the span: they can carry argument text.
+            with trace.use_span(
+                span, end_on_exit=False, record_exception=False, set_status_on_exception=False
+            ):
                 return await decide(ctx, params)
         finally:
             _outcomes.reset(token)

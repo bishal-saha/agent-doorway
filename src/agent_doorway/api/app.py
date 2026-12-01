@@ -168,7 +168,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        close_metrics = start_metrics_server(metrics, settings.metrics_port)
+        close_metrics = start_metrics_server(metrics, settings.metrics_port, settings.metrics_host)
         try:
             async with mcp_manager.run(), anyio.create_task_group() as background:
                 if signing_key is not None and settings.checkpoint_dir is not None:

@@ -182,7 +182,14 @@ class Dispatcher:
                 span = self._span(request, name, target.model, attempts)
                 started = time.monotonic()
                 try:
-                    with trace.use_span(span, end_on_exit=False):
+                    # No exception events or descriptions: upstream messages may echo the
+                    # request (ADR 0010). The type alone goes into the status below.
+                    with trace.use_span(
+                        span,
+                        end_on_exit=False,
+                        record_exception=False,
+                        set_status_on_exception=False,
+                    ):
                         result = await call(target.provider, routed)
                 except ProviderError as exc:
                     outcome = "retryable_error" if exc.retryable else "error"

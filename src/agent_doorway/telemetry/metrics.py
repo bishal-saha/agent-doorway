@@ -4,12 +4,14 @@ The table in ADR 0010 is the contract: names, types and labels. A test checks th
 only these metrics and use all of them (no metric no panel shows, no panel with no metric).
 """
 
+import logging
 from collections.abc import Callable
 from typing import ClassVar
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, start_http_server
 
 Closer = Callable[[], None]
+log = logging.getLogger(__name__)
 
 
 class Metrics:
@@ -105,6 +107,9 @@ class Metrics:
             ["kind"],
             registry=r,
         )
+        # Pre-created at 0: a series that first appears at 1 makes increase() miss that failure.
+        for kind in ("start", "end", "refusal", "body"):
+            self.audit_write_failures.labels(kind=kind)
         self.usage_record_failures = Counter(
             "doorway_usage_record_failures",
             "Usage records that could not be written (the call went ahead).",
@@ -112,14 +117,20 @@ class Metrics:
         )
 
 
-def start_metrics_server(metrics: Metrics, port: int) -> Closer | None:
-    """Serve ``/metrics`` on its own port in a background thread; None when the port is 0."""
+def start_metrics_server(metrics: Metrics, port: int, host: str = "127.0.0.1") -> Closer | None:
+    """Serve ``/metrics`` on its own port in a background thread; None when the port is 0, or
+    when it can't be opened (a warning: metrics must never stop the gateway from starting)."""
     if port == 0:
         return None
-    server, thread = start_http_server(port, registry=metrics.registry)
+    try:
+        server, thread = start_http_server(port, addr=host, registry=metrics.registry)
+    except OSError as error:
+        log.warning("metrics listener not started on %s:%s (%s)", host, port, error.strerror)
+        return None
 
     def close() -> None:
         server.shutdown()
+        server.server_close()  # release the socket, not just stop serving
         thread.join(timeout=5)
 
     return close

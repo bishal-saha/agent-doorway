@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     otel_endpoint: str | None = None
     otel_service_name: str = "agent-doorway"
     metrics_port: int = Field(default=9464, ge=0, le=65535)
+    # Loopback by default (like `doorway serve`): the labels name tenants and teams.
+    metrics_host: str = "127.0.0.1"
 
     @field_validator(
         "anthropic_api_key",

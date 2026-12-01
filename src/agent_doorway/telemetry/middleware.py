@@ -22,10 +22,11 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_doorway.telemetry.attributes import status_class
+from agent_doorway.telemetry.attributes import bounded, status_class
 from agent_doorway.telemetry.metrics import Metrics
 
 SKIPPED = frozenset({"/healthz", "/readyz"})
+METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 PROPAGATOR = TraceContextTextMapPropagator()
 
 
@@ -59,7 +60,7 @@ class TelemetryMiddleware:
             await self.app(scope, receive, send)
             return
         carrier = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        method = scope["method"]
+        method = bounded(scope["method"], METHODS)  # a label and span name: never client text
         span = self.tracer.start_span(
             f"{method} unmatched", context=PROPAGATOR.extract(carrier), kind=SpanKind.SERVER
         )
