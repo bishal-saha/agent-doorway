@@ -1,4 +1,4 @@
-.PHONY: check fmt test test-integration demo-2 demo-test
+.PHONY: check fmt test test-integration demo-2 demo-3 demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -27,3 +27,11 @@ demo-2:
 ## Tests of the demo upstream MCP servers (their own uv project in demo/kestrel-mcp).
 demo-test:
 	cd demo/kestrel-mcp && uv run pytest -q
+
+## Scenario 3: MCP tools only through the gateway, filtered per team (needs `docker compose up`).
+demo-3:
+	./demo/scenario-3-tools.sh
+
+## A small Kestrel agent: chat model (mock) + MCP tools, all through the gateway.
+demo-agent:
+	./demo/kestrel-agent.sh

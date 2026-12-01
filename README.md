@@ -128,6 +128,24 @@ docker compose up -d --build --wait
 The mock provider calls a declared tool when a message contains `/tool <name> <json-object>`, so
 tool flows need no API key.
 
+## MCP tools through the gateway
+
+Agents reach their tenant's MCP servers at `/v1/mcp/<server>` with any MCP client. They see only
+their team's tools; a hidden tool called by name is refused and never forwarded. Arguments are
+checked, each server has a timeout, and a write retried with the same `_meta["idempotency-key"]`
+runs once. Upstream URLs come from the tenant policy (`mcp_servers:`), and the gateway refuses to
+connect to internal or cloud-metadata addresses unless the operator allowlists them. See
+[ADR 0007](docs/adr/0007-mcp-proxy-and-egress.md).
+
+```bash
+docker compose up -d --build --wait
+make demo-3       # scenario 3: per-team tool lists, a refused call, an egress refusal
+# == support team: a hidden tool, called by name
+#   HTTP 200 is_error: Tool 'refunds.issue' is not allowed for team kestrel/support.
+make demo-agent   # a Kestrel agent: model (mock) and tools, all through the gateway
+#    refund ledger: 0 -> 1 (one refund, not two)
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.

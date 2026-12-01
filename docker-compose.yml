@@ -49,6 +49,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DOORWAY_OPENAI_BASE_URL: ${DOORWAY_OPENAI_BASE_URL:-}
       DOORWAY_MODEL_ROUTES: ${DOORWAY_MODEL_ROUTES:-{}}
+      # The demo MCP servers live on the Compose network, an internal address the egress policy
+      # refuses by default: this names the one host that may be reached (ADR 0007).
+      DOORWAY_EGRESS_ALLOWED_HOSTS: '["kestrel-mcp"]'
       # Tenant policies are baked into the image (see Dockerfile). To change one while running:
       #   docker compose cp policies/kestrel.yaml gateway:/etc/doorway/policies/kestrel.yaml
       # A bind mount (./policies) would also work, but not on Docker Desktop for folders outside
@@ -60,6 +63,18 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      kestrel-mcp:
+        condition: service_healthy
+
+  # Demo upstream MCP servers (Kestrel Outfitters orders and refunds), reached only through the
+  # gateway at /v1/mcp/orders and /v1/mcp/refunds. Not published on a host port.
+  kestrel-mcp:
+    build: ./demo/kestrel-mcp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   pgdata:

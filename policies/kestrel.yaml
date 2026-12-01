@@ -12,6 +12,9 @@ teams:
   support:
     models: ["mock", "smart"]
     tools: ["orders.lookup", "orders.status", "refunds.lookup"] # MCP tools (server.tool) this team may use
+  finance:
+    models: ["mock"]
+    tools: ["refunds.*"] # may issue refunds; support may only look them up
 mcp_servers: # upstream MCP servers, reached through /v1/mcp/<name> (phase 5)
   orders:
     url: http://kestrel-mcp:8000/orders/mcp
