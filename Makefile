@@ -1,4 +1,4 @@
-.PHONY: tools loadtest live-run kind-smoke check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
+.PHONY: tools loadtest live-run kind-smoke gif check fmt test test-integration demo-2 demo-3 demo-4 demo-5 demo-6 demo-7 demo-admin demo-agent demo-test
 
 ## Run every quality gate: lint, format check, types, unit tests.
 check:
@@ -72,4 +72,8 @@ live-run:
 ## Install the Helm chart into a throwaway kind cluster and check it (needs `make tools`).
 kind-smoke:
 	./deploy/kind/smoke.sh
+
+## Record the demo GIF (needs `make tools` and the stack up). PUBLISH=1 writes docs/demo.gif.
+gif:
+	PUBLISH=$(PUBLISH) OUT=$(OUT) ./demo/record-gif.sh
 

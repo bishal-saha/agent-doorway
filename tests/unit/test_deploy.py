@@ -65,3 +65,24 @@ def test_admin_tour_script_syntax() -> None:
     bash = shutil.which("bash")
     assert bash is not None
     subprocess.run([bash, "-n", str(script)], check=True)  # noqa: S603 - our own script, parse only
+
+
+def test_gif_script_syntax_and_tools(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    assert bash is not None
+    for name in ("record-gif.sh", "demo.cast.sh"):
+        script = REPO / "demo" / name
+        assert script.stat().st_mode & 0o111, name
+        subprocess.run([bash, "-n", str(script)], check=True)  # noqa: S603 - parse only
+    result = subprocess.run(  # noqa: S603 - our own script, with an empty tools dir
+        [bash, str(REPO / "demo" / "record-gif.sh")],
+        cwd=REPO,
+        env={"PATH": "/usr/bin:/bin", "TOOLS_DIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2 and "make tools" in result.stderr
