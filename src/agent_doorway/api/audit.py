@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 
 import anyio
 from fastapi import Request
+from opentelemetry import trace
 
 from agent_doorway.api.errors import GatewayError
 from agent_doorway.audit.bodies import Part, captured, save_quietly
@@ -80,6 +81,9 @@ def rules_in(headers: dict[str, str] | None) -> list[str]:
 def remember_principal(request: Request, principal: Principal) -> None:
     """Called once auth and rate limiting have passed: from here on, refusals are audited."""
     request.state.principal = principal
+    span = trace.get_current_span()  # the server span (TelemetryMiddleware)
+    span.set_attribute("doorway.tenant", principal.tenant_slug)
+    span.set_attribute("doorway.team", principal.team_slug)
 
 
 def current_call(request: Request) -> CallAudit | None:

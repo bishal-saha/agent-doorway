@@ -5,6 +5,9 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from agent_doorway.api.app import create_app
 from agent_doorway.audit.bodies import MemoryBodyStore
@@ -60,7 +63,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def settings() -> Settings:
     # retry_base_seconds=0: retries in unit tests happen without real waiting.
-    return Settings(_env_file=None, retry_base_seconds=0)  # type: ignore[call-arg]
+    # metrics_port=0: unit tests never open the metrics listener.
+    return Settings(_env_file=None, retry_base_seconds=0, metrics_port=0)  # type: ignore[call-arg]
 
 
 @pytest.fixture
@@ -101,6 +105,7 @@ def make_client(
         spend: Any = None,
         audit: Any = None,
         bodies: Any = None,
+        tracer_provider: Any = None,
         **overrides: Any,
     ) -> TestClient:
         if policies is not None:
@@ -124,6 +129,7 @@ def make_client(
             spend=spend or MemorySpendTracker(),
             audit=audit,
             bodies=bodies or MemoryBodyStore(audit),
+            tracer_provider=tracer_provider,
         )
         return TestClient(app)
 
@@ -133,3 +139,12 @@ def make_client(
 @pytest.fixture
 def client(make_client: Callable[..., TestClient]) -> TestClient:
     return make_client()
+
+
+@pytest.fixture
+def spans() -> tuple[Any, InMemorySpanExporter]:
+    """A tracer provider that keeps finished spans in memory: ``provider, exporter``."""
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    return provider, exporter

@@ -7,6 +7,7 @@ import anyio
 import httpx2
 from fastapi import FastAPI
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
+from opentelemetry.sdk.trace import TracerProvider
 from redis.asyncio import Redis
 from starlette.routing import Route
 
@@ -46,6 +47,10 @@ from agent_doorway.reliability.breaker import Breaker, RedisBreaker
 from agent_doorway.reliability.dispatch import Dispatcher, breaker_config, retry_policy
 from agent_doorway.reliability.failopen import FailOpenBreaker, FailOpenLimiter
 from agent_doorway.reliability.ratelimit import RateLimiter, RedisLimiter
+from agent_doorway.telemetry.metrics import Metrics, start_metrics_server
+from agent_doorway.telemetry.middleware import TelemetryMiddleware
+from agent_doorway.telemetry.setup import tracer
+from agent_doorway.telemetry.setup import tracer_provider as build_tracer_provider
 
 REDIS_TIMEOUT = 1.0  # seconds, for the breaker/rate-limit Redis connection
 
@@ -65,6 +70,8 @@ def create_app(
     spend: SpendTracker | None = None,
     audit: AuditLog | None = None,
     bodies: BodyStore | None = None,
+    tracer_provider: TracerProvider | None = None,
+    metrics: Metrics | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if policy_store is None:
@@ -150,22 +157,36 @@ def create_app(
         else None  # no checkpoints: `doorway audit verify` says a rewrite can't be detected
     )
 
+    # Traces: exported when DOORWAY_OTEL_ENDPOINT is set (ADR 0010); metrics on their own port.
+    owns_provider = tracer_provider is None
+    if tracer_provider is None:
+        tracer_provider = build_tracer_provider(settings)
+    gateway_tracer = tracer(tracer_provider)
+    metrics = metrics or Metrics()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        async with mcp_manager.run(), anyio.create_task_group() as background:
-            if signing_key is not None and settings.checkpoint_dir is not None:
-                background.start_soon(
-                    checkpoint_loop,
-                    audit,
-                    settings.checkpoint_dir,
-                    signing_key,
-                    settings.checkpoint_interval_seconds,
-                )
-            if bodies is not None:
-                # Captured bodies past their tenant's retention are deleted (and audited).
-                background.start_soon(purge_loop, bodies, settings.body_purge_interval_seconds)
-            yield
-            background.cancel_scope.cancel()
+        close_metrics = start_metrics_server(metrics, settings.metrics_port)
+        try:
+            async with mcp_manager.run(), anyio.create_task_group() as background:
+                if signing_key is not None and settings.checkpoint_dir is not None:
+                    background.start_soon(
+                        checkpoint_loop,
+                        audit,
+                        settings.checkpoint_dir,
+                        signing_key,
+                        settings.checkpoint_interval_seconds,
+                    )
+                if bodies is not None:
+                    # Captured bodies past their tenant's retention are deleted (and audited).
+                    background.start_soon(purge_loop, bodies, settings.body_purge_interval_seconds)
+                yield
+                background.cancel_scope.cancel()
+        finally:
+            if close_metrics is not None:
+                close_metrics()
+            if owns_provider and tracer_provider is not None:
+                tracer_provider.shutdown()  # flushes the last spans (bounded by the exporter)
         for probe in owned_probes:
             await probe.close()
         if engine is not None:
@@ -191,7 +212,15 @@ def create_app(
     app.state.spend = spend
     app.state.audit = audit
     app.state.bodies = bodies
+    app.state.metrics = metrics
+    app.state.tracer = gateway_tracer
     install_error_handlers(app)
+    app.add_middleware(
+        TelemetryMiddleware,
+        tracer=gateway_tracer,
+        metrics=metrics,
+        routes=lambda: app.router.routes,
+    )
     app.include_router(health.router)
     app.include_router(openai_compat.router)
     app.include_router(anthropic_compat.router)
