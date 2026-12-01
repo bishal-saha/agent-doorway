@@ -20,3 +20,18 @@ def test_default_app_builds_redis_reliability(settings: Settings) -> None:
     app = create_app(settings)
     assert isinstance(app.state.limiter, FailOpenLimiter)
     assert isinstance(app.state.dispatcher.breaker, FailOpenBreaker)
+
+
+def test_default_app_builds_redis_idempotency(settings: Settings) -> None:
+    from agent_doorway.mcp_proxy.idempotency import FailOpenStore, MemoryStore, RedisStore
+
+    app = create_app(settings)
+    assert isinstance(app.state.idempotency, FailOpenStore)
+    assert isinstance(app.state.idempotency._inner, RedisStore)
+    from agent_doorway.reliability.breaker import BreakerConfig, MemoryBreaker
+    from agent_doorway.reliability.ratelimit import MemoryLimiter
+
+    memory = create_app(
+        settings, breaker=MemoryBreaker(BreakerConfig()), limiter=MemoryLimiter(), probes=[]
+    )
+    assert isinstance(memory.state.idempotency, MemoryStore)  # no Redis configured in this app

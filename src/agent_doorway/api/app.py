@@ -20,6 +20,12 @@ from agent_doorway.egress.policy import EgressPolicy
 from agent_doorway.egress.transport import guarded_client
 from agent_doorway.health import PostgresProbe, Probe, RedisProbe
 from agent_doorway.mcp_proxy.endpoint import McpEndpoint
+from agent_doorway.mcp_proxy.idempotency import (
+    FailOpenStore,
+    IdempotencyStore,
+    MemoryStore,
+    RedisStore,
+)
 from agent_doorway.mcp_proxy.server import UpstreamFactory, build_server
 from agent_doorway.mcp_proxy.upstream import Upstream, open_upstream
 from agent_doorway.policy.model import McpServer
@@ -42,6 +48,7 @@ def create_app(
     limiter: RateLimiter | None = None,
     policy_store: PolicyStore | None = None,
     upstreams: UpstreamFactory | None = None,
+    idempotency: IdempotencyStore | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if policy_store is None:
@@ -85,9 +92,16 @@ def create_app(
         def upstreams(server: McpServer) -> AbstractAsyncContextManager[Upstream]:
             return open_upstream(server, guarded)
 
+    if idempotency is None:
+        # Shared through Redis when the gateway has it (every replica sees every key).
+        idempotency = FailOpenStore(RedisStore(redis)) if redis is not None else MemoryStore()
+
     # Stateless, plain-JSON MCP: no sessions to keep, each request stands alone.
     mcp_manager = StreamableHTTPSessionManager(
-        build_server(upstreams), stateless=True, json_response=True, security_settings=None
+        build_server(upstreams, idempotency),
+        stateless=True,
+        json_response=True,
+        security_settings=None,
     )
 
     @asynccontextmanager
@@ -113,6 +127,7 @@ def create_app(
     app.state.dispatcher = Dispatcher(router, breaker, retry_policy(settings))
     app.state.limiter = limiter
     app.state.policies = policy_store
+    app.state.idempotency = idempotency
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(openai_compat.router)

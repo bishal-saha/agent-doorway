@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 import anyio
 import httpx2
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
@@ -24,6 +24,7 @@ UPSTREAM_URL = "http://upstream.test/mcp"
 @dataclass
 class Counters:
     issued: int = 0
+    reads: int = 0
     seen_meta: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -33,13 +34,24 @@ def build_upstream(counters: Counters) -> MCPServer:
     @server.tool(annotations=READ_ONLY)
     def lookup(order_id: Annotated[str, Field(pattern=r"^KO-\d+$")]) -> dict[str, str]:
         """Find an order."""
+        counters.reads += 1
         if order_id == "KO-404":
             raise ToolError("No order KO-404.")
         return {"id": order_id, "status": "shipped"}
 
     @server.tool(annotations=WRITE)
-    def issue(amount: float) -> dict[str, Any]:
-        """A write: counts every execution."""
+    def issue(amount: float, ctx: Context) -> dict[str, Any]:
+        """A write: counts every execution and records the request's _meta."""
+        counters.seen_meta.append(dict(ctx.request_context.meta or {}))
+        if amount < 0:
+            raise ToolError("Refund amounts must be positive.")
+        counters.issued += 1
+        return {"refund": counters.issued, "amount": amount}
+
+    @server.tool(annotations=WRITE)
+    async def slow_issue(amount: float, seconds: float) -> dict[str, Any]:
+        """A write that takes a while, so a duplicate can arrive while it runs."""
+        await anyio.sleep(seconds)
         counters.issued += 1
         return {"refund": counters.issued, "amount": amount}
 

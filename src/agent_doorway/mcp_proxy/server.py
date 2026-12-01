@@ -8,10 +8,11 @@ and adapt; upstream transport errors are reported in the gateway's words, never 
 Log lines carry names and rule ids, never arguments or results.
 """
 
+import hashlib
 import logging
+import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from typing import Any
 
 import anyio
 from mcp.server import Server, ServerRequestContext
@@ -24,6 +25,7 @@ from mcp_types import (
 )
 
 from agent_doorway.mcp_proxy.context import ProxyContext, current_proxy
+from agent_doorway.mcp_proxy.idempotency import IdempotencyStore
 from agent_doorway.mcp_proxy.upstream import Upstream, UpstreamError, classify
 from agent_doorway.policy.decide import tool_allowed
 from agent_doorway.policy.model import McpServer
@@ -32,6 +34,7 @@ from agent_doorway.policy.safe_schema import SchemaProblem, first_error
 log = logging.getLogger(__name__)
 
 UpstreamFactory = Callable[[McpServer], AbstractAsyncContextManager[Upstream]]
+IDEMPOTENCY_KEY = re.compile(r"[!-~]{1,128}")  # visible ASCII, no spaces
 
 
 def refusal(text: str) -> CallToolResult:
@@ -63,8 +66,13 @@ def _upstream_problem(proxy: ProxyContext, tool: str, error: UpstreamError) -> C
     return refusal(f"Server {name!r} failed.")
 
 
-def build_server(upstreams: UpstreamFactory, store: Any = None) -> Server:
-    """``store`` (an IdempotencyStore) is wired in step 13; None means no deduplication."""
+def _store_key(proxy: ProxyContext, tool: str, key: str) -> str:
+    raw = f"{proxy.principal.tenant_slug}|{proxy.server_name}|{tool}|{key}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def build_server(upstreams: UpstreamFactory, store: IdempotencyStore | None = None) -> Server:
+    """``store`` deduplicates write calls that carry an idempotency key; None turns that off."""
 
     async def list_tools(
         ctx: ServerRequestContext, params: PaginatedRequestParams | None
@@ -98,6 +106,13 @@ def build_server(upstreams: UpstreamFactory, store: Any = None) -> Server:
             return refusal(
                 f"Tool {qualified!r} is not allowed for team {p.tenant_slug}/{p.team_slug}."
             )
+        key: str | None = None
+        if params.meta and "idempotency-key" in params.meta:
+            raw = params.meta["idempotency-key"]  # type: ignore[typeddict-item]
+            if not isinstance(raw, str) or not IDEMPOTENCY_KEY.fullmatch(raw):
+                _log(proxy, name, "block", "mcp.idempotency_key")
+                return refusal("Idempotency keys are 1-128 visible ASCII characters.")
+            key = raw
         try:
             with anyio.fail_after(proxy.server.timeout_seconds):
                 async with upstreams(proxy.server) as upstream:
@@ -117,7 +132,32 @@ def build_server(upstreams: UpstreamFactory, store: Any = None) -> Server:
                         where = f"schema {place or '(root)'} fails {str(error.validator)!r}"
                         _log(proxy, name, "block", "mcp.tool_arguments")
                         return refusal(f"Invalid arguments for tool {qualified!r}: {where}.")
-                    result = await upstream.call(name, arguments)
+                    forward = {"idempotency-key": key} if key is not None else None
+                    read_only = tool.annotations is not None and tool.annotations.read_only_hint
+                    if store is None or key is None or read_only:
+                        result = await upstream.call(name, arguments, forward)
+                    else:
+                        stored = _store_key(proxy, name, key)
+                        state = await store.begin(stored)
+                        if state == "pending":
+                            _log(proxy, name, "block", "mcp.idempotency_pending")
+                            return refusal(
+                                "A call with this idempotency key is already in progress."
+                            )
+                        if isinstance(state, CallToolResult):
+                            _log(proxy, name, "replay")
+                            return state
+                        try:
+                            result = await upstream.call(name, arguments, forward)
+                        except BaseException:
+                            # Timeouts arrive as cancellation: release the key even then.
+                            with anyio.CancelScope(shield=True):
+                                await store.abandon(stored)
+                            raise
+                        if result.is_error:
+                            await store.abandon(stored)  # a failed write may be retried
+                        else:
+                            await store.finish(stored, result)
         except Exception as exc:  # reported in the gateway's words, below
             return _upstream_problem(proxy, name, classify(exc))
         _log(proxy, name, "allow")
