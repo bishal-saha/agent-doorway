@@ -71,8 +71,8 @@ mitigation names the test that proves it; what is not mitigated is marked **resi
 
 ## Residual risks
 
-Beyond the rows above, the review minors deferred in each phase are listed in the reference's
-`devlogs/progress.md` backlog. The ones with a security angle:
+Beyond the rows above, minor review findings were deferred in each phase. The ones with a security
+angle:
 - Grafana's default admin login still works on `127.0.0.1` in the Compose demo.
 - A client can mark its trace "not sampled", or attach its spans to a known trace id.
 - Admin keys have no roles: each one grants everything.

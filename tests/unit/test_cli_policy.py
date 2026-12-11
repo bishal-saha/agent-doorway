@@ -9,8 +9,7 @@ from agent_doorway.cli.main import app
 from agent_doorway.policy.model import Policy, parse_policy
 
 runner = CliRunner()
-# The repo being tested: tests run from its root (make check, and tools/verify-step, which runs
-# a copy of these tests from a temporary folder against another repo).
+# The repo being tested: tests run from its root (make check).
 REPO = Path.cwd()
 
 

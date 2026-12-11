@@ -2,7 +2,6 @@
 .venv
 .env
 .superpowers
-devlogs
 tools
 tests
 **/__pycache__
