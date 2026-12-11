@@ -56,7 +56,7 @@ ticket, an email, a web page), which is how indirect prompt injection arrives.
 - Any OpenAI- or Anthropic-SDK agent can run through the gateway with tools, on the mock provider
   with no key (`demo/tool-call.sh`), and a model's bad call never reaches it.
 - Buffering delays a tool call until its last fragment; text is not delayed.
-- The owner's experiment [Poisoned Ticket](https://iambishal.com/ai-lab/projects/prompt-injection-defence-benchmark)
+- The author's experiment [Poisoned Ticket](https://iambishal.com/ai-lab/projects/prompt-injection-defence-benchmark)
   found no attack succeeded in 1,248 attacked episodes, while defences changed cost and refusal
   behaviour; flag-only scanning of tool results keeps the agent loop working and makes attempts
   visible. Blocking is left to the tools themselves and, for MCP tools, to the gateway's

@@ -37,7 +37,7 @@ the rules that keep that evidence honest.
 
 ## Consequences
 
-- `docs/benchmarks.md` stays "not run yet" until the owner runs the load test on the machine they
+- `docs/benchmarks.md` stays "not run yet" until the maintainer runs the load test on the machine they
   want to state, and the numbers carry that machine with them.
 - A live run costs real money, within the budget the gateway enforces.
 - Production installs bring their own Postgres and Redis; the chart doesn't pretend to manage

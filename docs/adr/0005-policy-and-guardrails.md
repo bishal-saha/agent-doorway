@@ -10,7 +10,7 @@ for injection, whether personal data may leave for a third-party provider, and h
 key may make. These rules change more often than code and must be reviewable, but a bad edit must
 never take the gateway down or quietly remove every rule.
 
-Prompt-injection checks have a cost. The owner's AI Lab experiment
+Prompt-injection checks have a cost. The author's AI Lab experiment
 [Poisoned Ticket](https://iambishal.com/ai-lab/projects/prompt-injection-defence-benchmark)
 found no attack succeeded in 1,248 attacked episodes, including 384 with no defence, while the
 defences themselves changed cost per episode and refusal behaviour. So the strength of the check is

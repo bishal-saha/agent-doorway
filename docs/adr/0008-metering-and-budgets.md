@@ -62,7 +62,7 @@ month's bill arrives.
   calls already in flight when the budget is reached all complete: a team can go over by the cost
   of its concurrent calls. Reserving an estimated cost before each call would close that gap at
   the price of guessing output length; that is deferred.
-- **A stream cut short is charged the worst case, for teams with a budget** (owner decision,
+- **A stream cut short is charged the worst case, for teams with a budget** (maintainer decision,
   2026-12-01). Providers report output tokens only at the end, so a client could otherwise spend
   past a budget by abandoning streams. Such a stream is charged its input tokens plus the
   `max_tokens` the gateway sent (the OpenAI shape sends 1024 when the client sets none): an upper

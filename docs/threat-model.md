@@ -54,7 +54,7 @@ mitigation names the test that proves it; what is not mitigated is marked **resi
 | A policy written outside the policy directory | Tampering | Only a valid slug names a file | `test_apply_refuses_bad_slug` |
 | An admin change with no record | Repudiation | Audited in the same transaction, fail closed | `test_admin_change_rolled_back_when_audit_fails` |
 | A copied console cookie after logout | Spoofing | residual: logout deletes the cookie; a copy lives up to 8 hours unless the key is revoked | residual |
-| A policy applied whose commit then fails | Repudiation | residual: the file is live without its audit row (owner's call, phase 8) | residual |
+| A policy applied whose commit then fails | Repudiation | residual: the file is live without its audit row (maintainer's call, phase 8) | residual |
 
 ## Gateway ↔ its own records
 
